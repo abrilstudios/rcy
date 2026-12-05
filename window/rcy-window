@@ -585,13 +585,16 @@ return Object.freeze({ VERSION: "0.1.0", ...m_numbers, ...m_wav, ...m_midi, ...m
   // not rounded.
   const TEMPO_DECIMALS = 2;
 
+  // Beats per measure. Every source is treated as 4/4, as in rcy-export (SPEC.md BEATS_PER_MEASURE).
+  const BEATS_PER_MEASURE = 4;
+
   // A tempo as the command line or the control gives it: digits, optionally a
   // point and more digits.
   const TEMPO_GRAMMAR = /^\d+(\.\d+)?$/;
 
   const CONSTANTS = {
     FIRST_KEY, LAST_KEY, MIN_VIEW_FRAMES, ZOOM_STEP, PICK_PIXELS, FLAG_PIXELS, TAIL_FADE_MS,
-    TAIL_FADE_POWER, DEFAULT_RESOLUTION, DEFAULT_SENSITIVITY, AUDITION_KEYS, TEMPO_DECIMALS,
+    TAIL_FADE_POWER, DEFAULT_RESOLUTION, DEFAULT_SENSITIVITY, AUDITION_KEYS, TEMPO_DECIMALS, BEATS_PER_MEASURE,
   };
 
   // ---------------------------------------------------------------------
@@ -1360,24 +1363,36 @@ return Object.freeze({ VERSION: "0.1.0", ...m_numbers, ...m_wav, ...m_midi, ...m
 
     // W11
     function splitByMeasures() {
-      toSourceOrder();
-      const m = info.measures;
+      // The loop's span in the source: the slices Save would keep (W26), taken before the
+      // return to source order resets the loop.
+      const src = toSource();
+      const o = order.slice(loopA, loopE);
+      const lo = Math.min(...o), hi = Math.max(...o);
+      const L = src.b[lo];
+      const R = src.b[hi + 1];
+      const start = src.b[0];
+      const end = src.b[src.b.length - 1];
       const r = Number(selResolution.value);
-      const L = boundaries[0];
-      const R = boundaries[boundaries.length - 1];
-      if (!Number.isInteger(m) || m < 1) { message(`Split by Measures: measures ${m} is not a positive integer`); return; }
+      if (!(bpm > 0)) { message(`Split by Measures: the tempo ${bpm} is not a positive number of beats per minute`); return; }
+      // Measures in the loop by the tempo, at BEATS_PER_MEASURE beats each, rounded and at least 1.
+      const barFrames = (sr * 60 * K.BEATS_PER_MEASURE) / bpm;
+      const m = Math.max(1, Math.round((R - L) / barFrames));
       const n = m * r;
       if (n > R - L) { message(`Split by Measures: ${n} slices don't fit in the ${R - L} frames between L and R`); return; }
-      if (K.FIRST_KEY + n - 1 > K.LAST_KEY) {
-        message(`Split by Measures: ${m} × ${r} = ${n} slices would need keys up to ${K.FIRST_KEY + n - 1}, above ${K.LAST_KEY}`);
+      const outer = (L > start ? 1 : 0) + (R < end ? 1 : 0);
+      if (K.FIRST_KEY + n + outer - 1 > K.LAST_KEY) {
+        message(`Split by Measures: ${m} × ${r} = ${n} slices would need keys up to ${K.FIRST_KEY + n + outer - 1}, above ${K.LAST_KEY}`);
         return;
       }
-      const nb = [];
+      toSourceOrder();
+      const nb = L > start ? [start] : [];
       const span = BigInt(R - L);
       const bn = BigInt(n);
       for (let i = 0; i <= n; i++) nb.push(L + Number((BigInt(i) * span) / bn));
-      commit(nb, splitSlices(nb), null);
-      message(`Split by Measures: ${n} slices (${m} measure${m === 1 ? "" : "s"} × ${r})`);
+      if (R < end) nb.push(end);
+      const a = L > start ? 1 : 0;
+      commit(nb, splitSlices(nb), null, null, [a, a + n]);
+      message(`Split by Measures: ${n} slices between L and R (${m} measure${m === 1 ? "" : "s"} at ${bpm.toFixed(K.TEMPO_DECIMALS)} bpm × ${r})`);
     }
 
     // W12
