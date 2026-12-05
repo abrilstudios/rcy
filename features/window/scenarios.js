@@ -276,8 +276,13 @@ const scenarios = {
     assert.equal((await w.state()).playing, true, "the number key auditions");
     await w.page.keyboard.press("Space");
     assert.equal((await w.state()).playing, true, "Space replaces the audition");
+    // Shift-Space plays the loop and never stops; Space stops it
+    await w.page.keyboard.press("Shift+Space");
+    assert.equal((await w.state()).playing, true, "Shift-Space plays");
+    await w.page.keyboard.press("Shift+Space");
+    assert.equal((await w.state()).playing, true, "Shift-Space restarts, never stops");
     await w.page.keyboard.press("Space");
-    assert.equal((await w.state()).playing, false, "Space stops what Space started");
+    assert.equal((await w.state()).playing, false, "Space stops the loop");
     w.kill();
   },
   "09 split by transients finds each burst": async () => {

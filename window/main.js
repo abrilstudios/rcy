@@ -1794,7 +1794,8 @@
         }
       } else if (key === " " || code === "Space") {
         // W27: Space stops what Space started; an audition (a click, a number key) gives way to Space's playback
-        if (!e.repeat) { if (voice && voice.transport) stopAudio(); else playFromCursor(); }
+        // Shift-Space always plays the loop from L, whatever is playing and wherever the cursor is
+        if (!e.repeat) { if (e.shiftKey) playLoop(); else if (voice && voice.transport) stopAudio(); else playFromCursor(); }
       } else if (key === "=" || key === "+") {
         zoomKey(true);
       } else if (key === "-" || key === "_") {
@@ -2510,7 +2511,7 @@
       ready = true;
       requestAnimationFrame(() => requestAnimationFrame(() => { painted = true; }));
       updateReadout();
-      message("Click the strip to hear a slice, the waveform to place the cursor · drag a line to move it · Alt-click to add or remove a cut · = and - zoom · drag across the waveform and Shift-L to set the loop · Space plays from the click");
+      message("Click the strip to hear a slice, the waveform to place the cursor · drag a line to move it · Alt-click to add or remove a cut · = and - zoom · drag across the waveform and Shift-L to set the loop · Space plays from the click, Shift-Space the loop from L");
       // The opening state the command line asks for.
       const o = init.options;
       if (o.resolution !== null) selResolution.value = String(o.resolution);
@@ -2627,7 +2628,7 @@
 </div>
 <div id="task" hidden><span id="task-text"></span><span id="expect"></span></div>
 <div id="area"><canvas id="wave"></canvas><canvas id="over"></canvas></div>
-<div id="hint">Click the strip to hear a slice, the waveform to place the cursor · drag a line to move it · drag a slice's number to reorder, ⌘C ⌘V ⌘D ⌘X copy, paste, duplicate, cut it · double-click the waveform to add a cut, double-click a cut to remove it · scroll or = and − to zoom, F for the whole file · drag across the waveform, then Shift-L sets L and R · Space plays from the click · Save when done</div>
+<div id="hint">Click the strip to hear a slice, the waveform to place the cursor · drag a line to move it · drag a slice's number to reorder, ⌘C ⌘V ⌘D ⌘X copy, paste, duplicate, cut it · double-click the waveform to add a cut, double-click a cut to remove it · scroll or = and − to zoom, F for the whole file · drag across the waveform, then Shift-L sets L and R · Space plays from the click, Shift-Space the loop from L · Save when done</div>
 <div id="status"><span id="status-readout">Loading…</span><span id="status-msg"></span></div>
 <div id="discard-confirm" hidden><div id="discard-box">
   <p>The slices have unsaved edits. Close and discard them?</p>

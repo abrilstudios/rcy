@@ -421,6 +421,7 @@ integer, then limited by W08 or W09.
 | Space | If Space started the audio that is playing, stops it. Otherwise stops any audition (a slice clicked in the strip, a number key) and plays from the cursor (W27): from a cursor between L and R, on to R and then from L to R, looping until stopped; from a cursor outside the loop, to the end of the shown audio. With no cursor, plays from L to R, looping. |
 | Press on the plots, not on a boundary, and drag more than `PICK_PIXELS` | Marks a candidate range (W27). |
 | Shift-L | Makes the candidate range the loop (W27). |
+| Shift-Space | Plays from L to R, looping until stopped, whatever is playing and wherever the cursor is. It never stops playback; Space stops it. |
 | A key in `AUDITION_KEYS` | Plays the slice with that number (W25) from its start. A press while audio plays replaces the sound. |
 | `=` | Zooms in by `ZOOM_STEP`, keeping the frame under the pointer at the same pixel when the pointer is over the plot, otherwise the frame at the plot's centre. The new span is `max(span * ZOOM_STEP, MIN_VIEW_FRAMES)`. |
 | `-` | Zooms out the same way. The view never extends outside 0 to `N`. |
