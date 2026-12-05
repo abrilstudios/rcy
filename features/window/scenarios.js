@@ -238,6 +238,39 @@ const scenarios = {
     console.log(JSON.stringify({ info: "loop 3-14 of amen split by tempo", measures: m, bpm: s.bpm }));
     w.kill();
   },
+  "08c a drag marks a range, Shift-L makes it the loop, and Space plays from the click": async () => {
+    const a = read(amenManifest);
+    const w = await open(amenManifest);
+    let s = await w.state();
+    const mid = (i) => (xOf(s, a.boundaries[i]) + xOf(s, a.boundaries[i + 1])) / 2;
+    const x0 = mid(2), x1 = mid(5), y = midY(s);
+    await w.page.mouse.move(x0, y); await w.page.mouse.down();
+    await w.page.mouse.move(x1, y, { steps: 8 }); await w.page.mouse.up();
+    s = await w.state();
+    assert.ok(s.candidate, "the drag marks a range");
+    const [f0, f1] = s.candidate;
+    assert.ok(f0 > a.boundaries[2] && f0 < a.boundaries[3] && f1 > a.boundaries[5] && f1 < a.boundaries[6], JSON.stringify(s.candidate));
+    assert.deepEqual(s.boundaries, a.boundaries, "a range changes no cut");
+    assert.equal(s.cursor, f0, "the cursor goes to the range's start");
+    await w.page.keyboard.press("Shift+L");
+    s = await w.state();
+    assert.equal(s.candidate, null);
+    assert.equal(s.boundaries.length, a.boundaries.length + 2, "a cut at each end");
+    const ia = s.boundaries.indexOf(f0), ie = s.boundaries.indexOf(f1);
+    assert.deepEqual(s.loop, [ia + 1, ie], "L and R at the range's ends");
+    assert.ok(s.slices.every((v, i) => v.key === 60 + i), "keys by position");
+    await w.page.keyboard.press("Meta+z");
+    s = await w.state();
+    assert.deepEqual(s.boundaries, a.boundaries, "one undo step");
+    // a click auditions its slice; Space then plays from the click, and Space again stops it
+    await w.page.mouse.click(x1, y);
+    assert.equal((await w.state()).playing, true, "the click auditions");
+    await w.page.keyboard.press("Space");
+    assert.equal((await w.state()).playing, true, "Space replaces the audition");
+    await w.page.keyboard.press("Space");
+    assert.equal((await w.state()).playing, false, "Space stops what Space started");
+    w.kill();
+  },
   "09 split by transients finds each burst": async () => {
     const w = await open(burstsManifest);
     assert.equal((await w.page.locator("#sensitivity").inputValue()), "50");
