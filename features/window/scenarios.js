@@ -262,9 +262,18 @@ const scenarios = {
     await w.page.keyboard.press("Meta+z");
     s = await w.state();
     assert.deepEqual(s.boundaries, a.boundaries, "one undo step");
-    // a click auditions its slice; Space then plays from the click, and Space again stops it
+    // a click on the plots places the cursor and plays nothing; Space plays from it, and Space again stops it
     await w.page.mouse.click(x1, y);
-    assert.equal((await w.state()).playing, true, "the click auditions");
+    s = await w.state();
+    assert.equal(s.playing, false, "the click plays nothing");
+    assert.ok(Math.abs(s.cursor - f1) <= 1, "the click places the cursor");
+    await w.page.keyboard.press("Space");
+    assert.equal((await w.state()).playing, true, "Space plays from the cursor");
+    await w.page.keyboard.press("Space");
+    assert.equal((await w.state()).playing, false, "Space stops what Space started");
+    // a number key auditions; Space replaces the audition
+    await w.page.keyboard.press("2");
+    assert.equal((await w.state()).playing, true, "the number key auditions");
     await w.page.keyboard.press("Space");
     assert.equal((await w.state()).playing, true, "Space replaces the audition");
     await w.page.keyboard.press("Space");

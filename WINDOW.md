@@ -416,9 +416,9 @@ integer, then limited by W08 or W09.
 | Double-click, or Option-click (Alt-click), in the plot, not on a boundary | Adds a cut at that frame (W09) and selects it. Audio the first click of a double-click started is stopped. |
 | Double-click or Option-click on a cut, or Delete or Backspace with a cut selected | Removes it (W10). |
 | Press on a slice in the strip above the plots (its handle and number), not on a boundary, and drag more than `PICK_PIXELS` | Reorders (W25): a line shows where the slice would drop, and the release moves it there. A press released without that travel is a click in the plot. |
-| Click in the plot, not on a boundary, no modifier | Sets the cursor to that frame. If audio is playing, stops it. Otherwise plays the slice under the pointer from its start. |
+| Click in the plot, not on a boundary, no modifier | Sets the cursor to that frame. If audio is playing, stops it. Otherwise, a click in the strip above the plots plays the slice under the pointer from its start; a click on the plots plays nothing, and Space then plays from the cursor. |
 | Shift-click in the plot | Plays from the clicked frame to the end of that slice. |
-| Space | If Space started the audio that is playing, stops it. Otherwise stops any audition and plays from the cursor (W27): from a cursor between L and R, on to R and then from L to R, looping until stopped; from a cursor outside the loop, to the end of the shown audio. With no cursor, plays from L to R, looping. |
+| Space | If Space started the audio that is playing, stops it. Otherwise stops any audition (a slice clicked in the strip, a number key) and plays from the cursor (W27): from a cursor between L and R, on to R and then from L to R, looping until stopped; from a cursor outside the loop, to the end of the shown audio. With no cursor, plays from L to R, looping. |
 | Press on the plots, not on a boundary, and drag more than `PICK_PIXELS` | Marks a candidate range (W27). |
 | Shift-L | Makes the candidate range the loop (W27). |
 | A key in `AUDITION_KEYS` | Plays the slice with that number (W25) from its start. A press while audio plays replaces the sound. |
@@ -490,7 +490,7 @@ at any time after load:
 
 ```
 {
-  ready: boolean,            // true once the source is decoded and the first draw is done
+  ready: boolean,            // true once the source is decoded, the opening state is applied and the first frame is on screen
   frames: number,            // N
   boundaries: number[],      // the manifest's, in source order
   slices: { key, file, role }[],

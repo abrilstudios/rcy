@@ -404,7 +404,7 @@
     window.rcyWindowState = function rcyWindowState() {
       const p = layout.plot;
       return {
-        ready,
+        ready: ready && painted,
         frames: srcN,
         shownFrames: N,
         slot,
@@ -1486,6 +1486,7 @@
       return { opening, events, final: { boundaries: k.b, slices: k.s, order: k.o.map((v) => v + 1), bpm, dirty: hpos !== 0 } };
     }
     let expectSlices = null;
+    let painted = false; // the first frame after load has been presented
     let editCursor = null; // frame of the last click on the waveform; where Add cut puts a cut and Space plays from
     let candidate = null; // W27: [a, b], shown frames of the last drag across the plots; Shift-L makes it the loop
     let drag = null; // { kind: "boundary", index, origin, x0 } or { kind: "overview" }
@@ -1594,7 +1595,8 @@
       else if (y < layout.stripTop + STRIP_H) slot = k >= 0 ? k : null;
       else { candidate = null; drag = { kind: "range", a: editCursor, x0: x, moved: false }; } // W27
       if (voice) { if (!onHandle) stopAudio(); return; }
-      if (k >= 0) playSlice(k);
+      // a click on the plots below the strip only places the cursor; Space plays from it (W27)
+      if (k >= 0 && y < layout.stripTop + STRIP_H) playSlice(k);
     }
 
     // Double-click adds a cut on the waveform and removes the cut it lands on.
@@ -2506,8 +2508,9 @@
       drawWave();
       drawOverlay();
       ready = true;
+      requestAnimationFrame(() => requestAnimationFrame(() => { painted = true; }));
       updateReadout();
-      message("Click a slice to hear it · drag a line to move it · Alt-click to add or remove a cut · = and - zoom · drag across the waveform and Shift-L to set the loop · Space plays from the click");
+      message("Click the strip to hear a slice, the waveform to place the cursor · drag a line to move it · Alt-click to add or remove a cut · = and - zoom · drag across the waveform and Shift-L to set the loop · Space plays from the click");
       // The opening state the command line asks for.
       const o = init.options;
       if (o.resolution !== null) selResolution.value = String(o.resolution);
@@ -2525,7 +2528,8 @@
       opening = { boundaries: toSource().b, slices: toSource().s, order: order.map((v) => v + 1), bpm, viewStart, viewEnd, selected,
                   resolution: Number(selResolution.value), sensitivity: Number(rngSensitivity.value) };
       changed();
-      setTimeout(() => { ensureCandidates(); }, 30);
+      // Onsets are found on the first Split by Transients, not here: over minutes of audio the
+      // detection holds the page for seconds, and playback and clicks would wait on it.
     });
   }
 
@@ -2623,7 +2627,7 @@
 </div>
 <div id="task" hidden><span id="task-text"></span><span id="expect"></span></div>
 <div id="area"><canvas id="wave"></canvas><canvas id="over"></canvas></div>
-<div id="hint">Click a slice to hear it · drag a line to move it · drag a slice's number to reorder, ⌘C ⌘V ⌘D ⌘X copy, paste, duplicate, cut it · double-click the waveform to add a cut, double-click a cut to remove it · scroll or = and − to zoom, F for the whole file · drag across the waveform, then Shift-L sets L and R · Space plays from the click · Save when done</div>
+<div id="hint">Click the strip to hear a slice, the waveform to place the cursor · drag a line to move it · drag a slice's number to reorder, ⌘C ⌘V ⌘D ⌘X copy, paste, duplicate, cut it · double-click the waveform to add a cut, double-click a cut to remove it · scroll or = and − to zoom, F for the whole file · drag across the waveform, then Shift-L sets L and R · Space plays from the click · Save when done</div>
 <div id="status"><span id="status-readout">Loading…</span><span id="status-msg"></span></div>
 <div id="discard-confirm" hidden><div id="discard-box">
   <p>The slices have unsaved edits. Close and discard them?</p>
