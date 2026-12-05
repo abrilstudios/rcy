@@ -404,7 +404,7 @@
     window.rcyWindowState = function rcyWindowState() {
       const p = layout.plot;
       return {
-        ready,
+        ready: ready && painted,
         frames: srcN,
         shownFrames: N,
         slot,
@@ -418,6 +418,7 @@
         plot: { x: p.x, y: p.y, width: p.width, height: p.height },
         selected,
         cursor: editCursor,
+        candidate: candidate ? candidate.slice() : null,
         playing: voice !== null,
         bpm,
         dirty: hpos !== 0,
@@ -547,6 +548,7 @@
       boundaries = b;
       slices = copySlices(s);
       order = o.slice();
+      candidate = null; // its frames are shown frames, which the snapshot may change
       // a snapshot without a loop has the whole order as its loop
       const l = snap.l || [0, o.length];
       loopA = Math.min(Math.max(l[0], 0), o.length - 1);
@@ -793,6 +795,43 @@
       slot = null; clip = null;
       commit(nb, s, m.first[at] + 1, m.o, loopAfter(m));
       message(`Cut added at frame ${f}`);
+    }
+
+    // W27: the candidate range becomes the loop. A cut goes at each end of it that is not
+    // already a boundary, and the loop becomes the slices between; one undo step.
+    function loopFromCandidate() {
+      if (!candidate) { message("Drag across the waveform to mark a range; Shift-L then makes it the loop"); return; }
+      if (reordered()) { message("Shift-L works in source order: press Source order first"); return; }
+      const [a, e] = candidate;
+      const src = toSource();
+      const nb = src.b.slice();
+      let s = copySlices(src.s);
+      const wasDefault = namesDefault(s);
+      for (const f of [a, e]) {
+        if (f <= nb[0] || f >= nb[nb.length - 1] || nb.includes(f)) continue;
+        let k = 1;
+        while (nb[k] < f) k++;
+        const right = { key: s[k - 1].key + 1, file: "", role: "" };
+        for (let j = k; j < s.length; j++) s[j].key += 1;
+        s.splice(k, 0, right);
+        nb.splice(k, 0, f);
+        if (!wasDefault) {
+          const used = new Set(s.map((x) => x.file));
+          let n = s.length;
+          while (used.has(pad3(n))) n++;
+          right.file = pad3(n);
+        }
+      }
+      if (s.some((x) => x.key > K.LAST_KEY)) { message(`Loop not set: a slice key would exceed ${K.LAST_KEY}`); return; }
+      if (s.length > ORDER_MAX_SLOTS) { message(`Loop not set: there would be more than ${ORDER_MAX_SLOTS} slices`, true); return; }
+      if (wasDefault) s.forEach((x, i) => { x.file = pad3(i + 1); });
+      const ia = nb.indexOf(a), ie = nb.indexOf(e);
+      const looping = voice !== null && voice.loop;
+      slot = null; clip = null;
+      commit(nb, s, null, null, [ia, ie]);
+      editCursor = a;
+      if (looping) playLoop();
+      message(`Loop: ${a} to ${e} (${((e - a) / sr).toFixed(3)} s), slot ${ia + 1} to slot ${ie}`);
     }
 
     // W10
@@ -1294,13 +1333,18 @@
       playRange(boundaries[k], boundaries[k + 1]);
     }
 
-    function playLoop() {
-      const L = boundaries[loopA];
-      const R = boundaries[loopE];
+    function ensureFullBuffer() {
       if (!fullBuffer) {
         fullBuffer = actx.createBuffer(nch, N, sr);
         for (let c = 0; c < nch; c++) fullBuffer.copyToChannel(f32[c], c);
       }
+    }
+    // Plays L to R looping, starting at frame from (L when omitted), which lies in [L, R).
+    function playLoop(from) {
+      const L = boundaries[loopA];
+      const R = boundaries[loopE];
+      const start = from === undefined ? L : from;
+      ensureFullBuffer();
       const src = actx.createBufferSource();
       src.buffer = fullBuffer;
       // SPEC-GAP: W18's tail fade is for slices; the L-to-R loop plays the
@@ -1308,15 +1352,32 @@
       src.loop = true;
       src.loopStart = L / sr;
       src.loopEnd = R / sr;
-      src.start(0, L / sr);
-      startVoice(src, L, R, true, L, R);
+      src.start(0, start / sr);
+      startVoice(src, start, R, true, L, R);
+      voice.transport = true;
+    }
+    // W27: Space plays from the cursor. Inside the loop it plays on to R and then loops;
+    // outside it, it plays to the end of the shown audio. With no cursor it plays the loop from L.
+    function playFromCursor() {
+      const L = boundaries[loopA];
+      const R = boundaries[loopE];
+      const f = editCursor;
+      if (f === null || f >= N) { playLoop(); return; }
+      if (f >= L && f < R) { playLoop(f); return; }
+      ensureFullBuffer();
+      logEvent("play", { from: f, to: N });
+      const src = actx.createBufferSource();
+      src.buffer = fullBuffer;
+      src.start(0, f / sr);
+      startVoice(src, f, N, false, f, N);
+      voice.transport = true;
     }
 
     function playheadFrame() {
       if (!voice) return null;
       const el = actx.state === "running" ? actx.currentTime - voice.t0 : (performance.now() - voice.w0) / 1000;
       const d = Math.max(0, el) * sr;
-      if (voice.loop) return voice.L + (d % (voice.R - voice.L));
+      if (voice.loop) return voice.L + ((voice.from - voice.L + d) % (voice.R - voice.L));
       return Math.min(voice.to, voice.from + d);
     }
 
@@ -1425,7 +1486,9 @@
       return { opening, events, final: { boundaries: k.b, slices: k.s, order: k.o.map((v) => v + 1), bpm, dirty: hpos !== 0 } };
     }
     let expectSlices = null;
-    let editCursor = null; // frame of the last click on the waveform; where Add cut puts a cut
+    let painted = false; // the first frame after load has been presented
+    let editCursor = null; // frame of the last click on the waveform; where Add cut puts a cut and Space plays from
+    let candidate = null; // W27: [a, b], shown frames of the last drag across the plots; Shift-L makes it the loop
     let drag = null; // { kind: "boundary", index, origin, x0 } or { kind: "overview" }
 
     function inPlotArea(x, y) {
@@ -1530,8 +1593,10 @@
       const onHandle = k >= 0 && slices.length > 1 && y < layout.stripTop + STRIP_H;
       if (onHandle) { slot = k; drag = { kind: "slice", index: k, x0: x, moved: false, target: k, wasPlaying: voice !== null }; }
       else if (y < layout.stripTop + STRIP_H) slot = k >= 0 ? k : null;
+      else { candidate = null; drag = { kind: "range", a: editCursor, x0: x, moved: false }; } // W27
       if (voice) { if (!onHandle) stopAudio(); return; }
-      if (k >= 0) playSlice(k);
+      // a click on the plots below the strip only places the cursor; Space plays from it (W27)
+      if (k >= 0 && y < layout.stripTop + STRIP_H) playSlice(k);
     }
 
     // Double-click adds a cut on the waveform and removes the cut it lands on.
@@ -1584,6 +1649,14 @@
         if (drag.moved) drag.target = dropSlot(e.clientX);
       } else if (drag && drag.kind === "overview") {
         overviewTo(e.clientX);
+      } else if (drag && drag.kind === "range") {
+        if (!drag.moved && Math.abs(e.clientX - drag.x0) > K.PICK_PIXELS) { drag.moved = true; stopAudio(); }
+        if (drag.moved) {
+          const lo = boundaries[0], hi = boundaries[boundaries.length - 1];
+          const f = Math.min(hi, Math.max(lo, pointerFrame(e.clientX)));
+          const a = Math.min(hi, Math.max(lo, drag.a));
+          candidate = f === a ? null : [Math.min(a, f), Math.max(a, f)];
+        }
       }
       updateCursor();
       updateReadout();
@@ -1605,6 +1678,14 @@
       } else if (d.kind === "slice") {
         if (d.moved) moveSlice(d.index, d.target);
         else if (d.wasPlaying) stopAudio(); // a click while audio plays stops it
+      } else if (d.kind === "range") {
+        onMouseMove(e);
+        if (candidate) {
+          editCursor = candidate[0];
+          message(`Range ${candidate[0]} to ${candidate[1]} (${((candidate[1] - candidate[0]) / sr).toFixed(3)} s) · Shift-L makes it the loop · Space plays from its start`);
+          changed();
+        }
+        return;
       }
       onMouseMove(e);
     }
@@ -1712,11 +1793,15 @@
           removeCut(selected);
         }
       } else if (key === " " || code === "Space") {
-        if (!e.repeat) { if (voice) stopAudio(); else playLoop(); }
+        // W27: Space stops what Space started; an audition (a click, a number key) gives way to Space's playback
+        // Shift-Space always plays the loop from L, whatever is playing and wherever the cursor is
+        if (!e.repeat) { if (e.shiftKey) playLoop(); else if (voice && voice.transport) stopAudio(); else playFromCursor(); }
       } else if (key === "=" || key === "+") {
         zoomKey(true);
       } else if (key === "-" || key === "_") {
         zoomKey(false);
+      } else if (lower === "l" && e.shiftKey) {
+        loopFromCandidate();
       } else if (lower === "f") {
         setView(0, N);
       } else if (lower === "z") {
@@ -2276,6 +2361,22 @@
         }
       }
 
+      // W27: the candidate range, shaded, with a line at each end
+      if (candidate) {
+        const X0 = Math.max(p.x, xOfFrame(candidate[0])), X1 = Math.min(right, xOfFrame(candidate[1]));
+        if (X1 > X0) {
+          g.fillStyle = "rgba(240, 200, 90, 0.14)";
+          g.fillRect(X0, layout.plotsTop, X1 - X0, bottom - layout.plotsTop);
+        }
+        g.strokeStyle = "#f0c85a";
+        g.lineWidth = 1;
+        for (const f of candidate) {
+          const X = xOfFrame(f);
+          if (X < p.x || X > right) continue;
+          g.beginPath(); g.moveTo(X, layout.plotsTop); g.lineTo(X, bottom); g.stroke();
+        }
+      }
+
       // cursor line: where Add cut puts a cut
       if (editCursor !== null) {
         const X = xOfFrame(editCursor);
@@ -2408,8 +2509,9 @@
       drawWave();
       drawOverlay();
       ready = true;
+      requestAnimationFrame(() => requestAnimationFrame(() => { painted = true; }));
       updateReadout();
-      message("Click a slice to hear it · drag a line to move it · Alt-click to add or remove a cut · = and - zoom · Space plays L to R");
+      message("Click the strip to hear a slice, the waveform to place the cursor · drag a line to move it · Alt-click to add or remove a cut · = and - zoom · drag across the waveform and Shift-L to set the loop · Space plays from the click, Shift-Space the loop from L");
       // The opening state the command line asks for.
       const o = init.options;
       if (o.resolution !== null) selResolution.value = String(o.resolution);
@@ -2427,7 +2529,8 @@
       opening = { boundaries: toSource().b, slices: toSource().s, order: order.map((v) => v + 1), bpm, viewStart, viewEnd, selected,
                   resolution: Number(selResolution.value), sensitivity: Number(rngSensitivity.value) };
       changed();
-      setTimeout(() => { ensureCandidates(); }, 30);
+      // Onsets are found on the first Split by Transients, not here: over minutes of audio the
+      // detection holds the page for seconds, and playback and clicks would wait on it.
     });
   }
 
@@ -2525,7 +2628,7 @@
 </div>
 <div id="task" hidden><span id="task-text"></span><span id="expect"></span></div>
 <div id="area"><canvas id="wave"></canvas><canvas id="over"></canvas></div>
-<div id="hint">Click a slice to hear it · drag a line to move it · drag a slice's number to reorder, ⌘C ⌘V ⌘D ⌘X copy, paste, duplicate, cut it · double-click the waveform to add a cut, double-click a cut to remove it · scroll or = and − to zoom, F for the whole file · Space plays L to R · Save when done</div>
+<div id="hint">Click the strip to hear a slice, the waveform to place the cursor · drag a line to move it · drag a slice's number to reorder, ⌘C ⌘V ⌘D ⌘X copy, paste, duplicate, cut it · double-click the waveform to add a cut, double-click a cut to remove it · scroll or = and − to zoom, F for the whole file · drag across the waveform, then Shift-L sets L and R · Space plays from the click, Shift-Space the loop from L · Save when done</div>
 <div id="status"><span id="status-readout">Loading…</span><span id="status-msg"></span></div>
 <div id="discard-confirm" hidden><div id="discard-box">
   <p>The slices have unsaved edits. Close and discard them?</p>

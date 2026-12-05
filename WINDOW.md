@@ -366,6 +366,20 @@ manifest's boundaries are one unbroken run of the source. `--expect-slices`
 (W21) and the run record's `final` count and hold what Save writes.
 
 The joins between reordered slices are played as cut, with no fade.
+
+**W27. Range to loop.** A press on the plots below the strip, not on a
+boundary or a flag, dragged more than `PICK_PIXELS`, marks a candidate range
+from the press to the pointer, kept inside the sliced region. The range is
+shaded and does not change the kit; an edit or undo clears it, and so does
+the next press on the plots. On the release the cursor goes to the range's
+start. Audio playing when the drag starts is stopped.
+
+Shift-L makes the range the loop: a cut goes at each end of the range that
+is not already a boundary or an end of the sliced region, as W09 adds one,
+and L and R go to the range's ends. The cuts and the loop are one undo step,
+and the cursor goes to L. Shift-L is refused, with the reason on the status
+line, when no range is marked, when the order is not source order, or when a
+key would exceed `LAST_KEY`.
 `rcy-export` writes the kit's MIDI file in this order and keeps `order` in the kit's manifest (SPEC.md R15, R21).
 
 ## Display
@@ -402,9 +416,12 @@ integer, then limited by W08 or W09.
 | Double-click, or Option-click (Alt-click), in the plot, not on a boundary | Adds a cut at that frame (W09) and selects it. Audio the first click of a double-click started is stopped. |
 | Double-click or Option-click on a cut, or Delete or Backspace with a cut selected | Removes it (W10). |
 | Press on a slice in the strip above the plots (its handle and number), not on a boundary, and drag more than `PICK_PIXELS` | Reorders (W25): a line shows where the slice would drop, and the release moves it there. A press released without that travel is a click in the plot. |
-| Click in the plot, not on a boundary, no modifier | Sets the cursor to that frame. If audio is playing, stops it. Otherwise plays the slice under the pointer from its start. |
+| Click in the plot, not on a boundary, no modifier | Sets the cursor to that frame. If audio is playing, stops it. Otherwise, a click in the strip above the plots plays the slice under the pointer from its start; a click on the plots plays nothing, and Space then plays from the cursor. |
 | Shift-click in the plot | Plays from the clicked frame to the end of that slice. |
-| Space | If audio is playing, stops it. Otherwise plays from L to R, looping until stopped. |
+| Space | If Space started the audio that is playing, stops it. Otherwise stops any audition (a slice clicked in the strip, a number key) and plays from the cursor (W27): from a cursor between L and R, on to R and then from L to R, looping until stopped; from a cursor outside the loop, to the end of the shown audio. With no cursor, plays from L to R, looping. |
+| Press on the plots, not on a boundary, and drag more than `PICK_PIXELS` | Marks a candidate range (W27). |
+| Shift-L | Makes the candidate range the loop (W27). |
+| Shift-Space | Plays from L to R, looping until stopped, whatever is playing and wherever the cursor is. It never stops playback; Space stops it. |
 | A key in `AUDITION_KEYS` | Plays the slice with that number (W25) from its start. A press while audio plays replaces the sound. |
 | `=` | Zooms in by `ZOOM_STEP`, keeping the frame under the pointer at the same pixel when the pointer is over the plot, otherwise the frame at the plot's centre. The new span is `max(span * ZOOM_STEP, MIN_VIEW_FRAMES)`. |
 | `-` | Zooms out the same way. The view never extends outside 0 to `N`. |
@@ -474,7 +491,7 @@ at any time after load:
 
 ```
 {
-  ready: boolean,            // true once the source is decoded and the first draw is done
+  ready: boolean,            // true once the source is decoded, the opening state is applied and the first frame is on screen
   frames: number,            // N
   boundaries: number[],      // the manifest's, in source order
   slices: { key, file, role }[],
