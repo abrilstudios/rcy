@@ -47,6 +47,7 @@ described by `rcy-sdk/README.md` with SHA-256
 | `DEFAULT_SENSITIVITY` | 50 | default | Initial value of the sensitivity control, range 0 to 99. |
 | `AUDITION_KEYS` | `1234567890qwertyuiop` | default | Key `i` (0-based) in this string plays slice `i + 1`. |
 | `ORDER_MAX_SLOTS` | 256 slots | parameter | Longest order paste and duplicate build (W25); it bounds the audio the window lays out. A manifest's own longer order is read as it is. |
+| `BEATS_PER_MEASURE` | 4 | invariant | Every source is treated as 4/4, as rcy-export treats it (SPEC.md); Split by Measures counts the loop's measures with it (W11). |
 | `TEMPO_DECIMALS` | 2 decimal places | default | The tempo control shows the tempo rounded to this many places. Display only: the stored tempo is not rounded. Two places is what `rcy-export` prints (SPEC.md R18); the two need not match. |
 
 ## Launch
@@ -189,18 +190,29 @@ on its left, which keeps its `key`, `file` and `role`. Every later slice's
 key falls by one. If the names were default before the edit, all files are
 renamed by position.
 
-**W11. Split by Measures** replaces every cut. With `L` and `R` the ends of the sliced region,
-`m` the manifest's `measures` and `r` the resolution control's value,
-`n = m * r` and
+**W11. Split by Measures** removes every cut and splits the loop into equal
+slices. With `L` and `R` the source frames at the start and end of the slices
+Save would keep (W26), `bpm` the tempo, `sr` the sample rate and `r` the
+resolution control's value, the loop holds
+
+```
+m = max(1, round((R - L) / (sr * 60 * BEATS_PER_MEASURE / bpm)))
+```
+
+measures, `n = m * r` and
 
 ```
 boundary[i] = L + floor(i * (R - L) / n)        for i = 0 .. n
 ```
 
-in exact integer arithmetic. Slice `k` gets key `FIRST_KEY + k - 1`, the
-default file name and the empty role. If `m` is not a positive integer, `n`
-exceeds `R - L`, or a key would exceed `LAST_KEY`, nothing changes and the
-status line says why.
+in exact integer arithmetic. The ends of the sliced region stay where they
+are: audio before `L` becomes one slice and audio after `R` another. Slices
+are keyed from `FIRST_KEY` in source order, with the default file names and
+the empty role, and the loop becomes the `n` new slices. If the tempo is not
+positive, `n` exceeds `R - L`, or a key would exceed `LAST_KEY`, nothing
+changes and the status line says why. When the loop is the whole region and
+the tempo is the one rcy-export worked out from the measure count, `m` is
+that measure count and the cuts are rcy-export's (SPEC.md R07).
 
 **W12. Split by Transients** replaces every cut with one cut at each
 detected hit onset strictly inside the sliced region, and names the slices as W11
@@ -326,8 +338,9 @@ copied slice. The edit's entry in the run record holds the source
 
 **W26. Loop.** L and R are loop markers on the arranged slices. The loop is
 a run of one or more neighbouring slots: L stands at the start of its first
-slot and R at the end of its last. At launch, and after either split or
-Source order, the loop is every slot.
+slot and R at the end of its last. At launch, and after Split by
+Transients or Source order, the loop is every slot; after Split by Measures it
+is the slices that split made (W11).
 
 Dragging a locator's flag moves that locator to the slice edge nearest the
 pointer, and L stays at least one slot before R. Moving a locator changes no

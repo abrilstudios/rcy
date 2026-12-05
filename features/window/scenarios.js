@@ -212,6 +212,32 @@ const scenarios = {
     assert.deepEqual(b.boundaries, amen8.boundaries); assert.deepEqual(meta(b), meta(amen8));
     acceptedByExport(out);
   },
+  "08b split by measures removes every cut and splits between L and R by the tempo": async () => {
+    const a = read(amenManifest), n = a.slices.length;
+    const w = await open(amenManifest);
+    let s = await w.state();
+    const stripY = s.plot.y - 12, edge = (i) => xOf(s, a.boundaries[i]);
+    // loop on slices 3 to 14, as scenario 13 sets it
+    await w.page.mouse.move(edge(n) - 5, stripY); await w.page.mouse.down();
+    await w.page.mouse.move(edge(14), stripY, { steps: 8 }); await w.page.mouse.up();
+    await w.page.mouse.move(edge(0) + 5, stripY); await w.page.mouse.down();
+    await w.page.mouse.move(edge(2), stripY, { steps: 6 }); await w.page.mouse.up();
+    s = await w.state();
+    assert.deepEqual(s.loop, [3, 14]);
+    const L = a.boundaries[2], R = a.boundaries[14], N = a.boundaries[n];
+    const bar = (a.sample_rate * 60 * 4) / s.bpm, m = Math.max(1, Math.round((R - L) / bar));
+    await w.page.locator("#resolution").selectOption("4");
+    await w.page.locator("#split-measures").click();
+    s = await w.state();
+    const want = [0];
+    for (let i = 0; i <= m * 4; i++) want.push(L + Math.floor((i * (R - L)) / (m * 4)));
+    want.push(N);
+    assert.deepEqual(s.boundaries, want, "cuts outside the loop are gone; the loop is split by its measures");
+    assert.deepEqual(s.loop, [2, m * 4 + 1], "the loop is the new slices");
+    assert.deepEqual(s.slices.map((v) => v.key), want.slice(1).map((_, i) => 60 + i));
+    console.log(JSON.stringify({ info: "loop 3-14 of amen split by tempo", measures: m, bpm: s.bpm }));
+    w.kill();
+  },
   "09 split by transients finds each burst": async () => {
     const w = await open(burstsManifest);
     assert.equal((await w.page.locator("#sensitivity").inputValue()), "50");
