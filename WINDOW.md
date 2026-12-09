@@ -141,22 +141,23 @@ belongs to the export (SPEC.md R25).
 
 | Outcome | Exit code | Files |
 |---|---|---|
-| Saved | 0 | the output file is written, then the program exits |
+| Saved | 0 | the output file was written at least once via Save, then the window was closed |
 | Closed without saving | 3 | only the run record is written |
 | Refused at launch (W03) | 2 | nothing is written or changed |
 
-**W04. Save** is Cmd+S (Ctrl+S elsewhere). It writes the output file as the
+**W04. Save** is Cmd+S (Ctrl+S elsewhere) or the `Save` button. It writes the output file as the
 UTF-8 text `rcySdk.manifestText` returns for: `source`, the source's path
 relative to the output file's directory with `/` separators; `sampleRate`,
 `channels` and `measures` as read; and the current `bpm`, with the `boundaries`,
-`slices` and `order` the loop keeps (W26). The program then exits with code 0. If the file can't be written,
-the status line says why, nothing exits and the edits stay unsaved. A save with no edit, writing in
+`slices` and `order` the loop keeps (W26). It also writes the run record (`--record`),
+clears the unsaved state, and keeps the window open so editing can continue. If the file can't be written,
+the status line says why and the edits stay unsaved. A save with no edit, writing in
 place, leaves a manifest written by `rcy-export` byte for byte the same.
 
-**W05. Close** is Cmd+W (Ctrl+W elsewhere) or the window's close button. With
-no unsaved edit the program exits with code 3. With unsaved edits it shows,
-inside the page, an element with id `discard-confirm` holding buttons with
-ids `discard-yes` and `discard-no`; `discard-yes` exits with code 3 and
+**W05. Close** is Cmd+W (Ctrl+W elsewhere), the `Close` button, or the window's close button. With
+no unsaved edit the program exits with code 0 if the session saved at least once, or 3 otherwise.
+With unsaved edits it shows, inside the page, an element with id `discard-confirm` holding buttons with
+ids `discard-yes` and `discard-no`; `discard-yes` exits (code 0 if saved earlier, 3 otherwise) and
 `discard-no` returns to editing. No native dialog is used anywhere.
 
 ## What the window changes
@@ -382,6 +383,8 @@ line, when no range is marked, when the order is not source order, or when a
 key would exceed `LAST_KEY`.
 `rcy-export` writes the kit's MIDI file in this order and keeps `order` in the kit's manifest (SPEC.md R15, R21).
 
+**W28. Clip to L and R.** The `clip` button trims the active sliced region to what lies between L and R (the same boundaries, slices and order that W26 keeps on Save), resets L and R to the clipped span, and fits the view to `[boundaries[0], boundaries[last]]`. It is one undoable edit and is disabled when L and R already cover every slice. Subsequent splits (W11, W12) and audition keys operate only on the clipped region.
+
 ## Display
 
 **W14.** One plot per channel, stacked, sharing the horizontal axis; one plot
@@ -426,7 +429,7 @@ integer, then limited by W08 or W09.
 | `=` | Zooms in by `ZOOM_STEP`, keeping the frame under the pointer at the same pixel when the pointer is over the plot, otherwise the frame at the plot's centre. The new span is `max(span * ZOOM_STEP, MIN_VIEW_FRAMES)`. |
 | `-` | Zooms out the same way. The view never extends outside 0 to `N`. |
 | Wheel or pinch over the plot | Vertical wheel zooms about the pointer; horizontal wheel scrolls. |
-| `f` | Shows the whole file. |
+| `f` | Fits the active sliced region (`boundaries[0]` to `boundaries[last]`), or toggles to the whole file (`0` to `N`) when already showing that region. |
 | `z` | Fits the view to the slice under the pointer. |
 
 `viewStart` and `viewEnd` may be fractional. No boundary ever snaps to
@@ -463,6 +466,7 @@ These are HTML elements with these ids, visible in the window:
 | `status` | any | The status line (W16) |
 | `add-cut` | button | Adds a cut at the cursor (W09) and selects it. Disabled while there is no cursor or a cut can't be added there. |
 | `delete-cut` | button | Removes the selected cut (W10). Disabled unless a cut is selected. |
+| `clip` | button | Trims the active region to what lies between L and R and zooms to fit (W28). Disabled when L and R already cover every slice. |
 | `source-order` | button | Puts the slices back in source order (W25), as one edit. Disabled while they are in source order. |
 | `save` | button | Save (W04). Its label includes the shortcut. |
 | `close` | button | Close (W05), labelled so that it is clear nothing is saved. Its label includes the shortcut. |

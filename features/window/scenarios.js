@@ -65,6 +65,7 @@ const xOf = (s, frame) => s.plot.x + (frame - s.viewStart) / (s.viewEnd - s.view
 const frameAt = (s, x) => s.viewStart + (x - s.plot.x) / s.plot.width * (s.viewEnd - s.viewStart);
 // The process may exit before Playwright hears back from the action that ended it.
 const leave = (action) => action.catch(() => {});
+const waitSaved = (w, n = 1) => w.page.waitForFunction((k) => rcyWindowState().saves >= k, n, { timeout: EXIT_TIMEOUT_MS });
 const midY = (s) => s.plot.y + s.plot.height / 2;
 const read = (f) => JSON.parse(fs.readFileSync(f, "utf8"));
 const meta = (m) => m.slices.map((s) => [s.key, s.file, s.role]);
@@ -84,7 +85,10 @@ const scenarios = {
   "01 save with no edit is byte-identical": async () => {
     const before = fs.readFileSync(amenManifest);
     const w = await open(amenManifest);
-    await leave(w.page.keyboard.press("Meta+s"));
+    await w.page.keyboard.press("Meta+s");
+    await waitSaved(w);
+    assert.equal((await w.state()).dirty, false);
+    await leave(w.page.keyboard.press("Meta+w"));
     assert.equal(await w.exitCode(), 0);
     assert.ok(before.equals(fs.readFileSync(amenManifest)), "manifest bytes changed");
   },
@@ -100,7 +104,9 @@ const scenarios = {
     const t = await w.state();
     near(t.boundaries[2], frameAt(s, x1), (s.viewEnd - s.viewStart) / s.plot.width + 1, "dragged boundary");
     assert.equal(t.selected, 2); assert.equal(t.dirty, true);
-    await leave(w.page.keyboard.press("Meta+s"));
+    await w.page.keyboard.press("Meta+s");
+    await waitSaved(w);
+    await leave(w.page.keyboard.press("Meta+w"));
     assert.equal(await w.exitCode(), 0);
     const b = read(out);
     assert.deepEqual(b.boundaries.filter((_, i) => i !== 2), a.boundaries.filter((_, i) => i !== 2));
@@ -119,7 +125,9 @@ const scenarios = {
     const t = await w.state();
     assert.equal(t.boundaries.length, 18);
     near(t.boundaries[3], frameAt(s, x), (s.viewEnd - s.viewStart) / s.plot.width + 1, "added cut");
-    await leave(w.page.keyboard.press("Meta+s"));
+    await w.page.keyboard.press("Meta+s");
+    await waitSaved(w);
+    await leave(w.page.keyboard.press("Meta+w"));
     assert.equal(await w.exitCode(), 0);
     const b = read(out);
     assert.deepEqual(b.slices.map((v) => v.key), Array.from({ length: 17 }, (_, i) => 60 + i));
@@ -133,7 +141,9 @@ const scenarios = {
     await w.page.mouse.click(xOf(s, a.boundaries[3]), midY(s));
     assert.equal((await w.state()).selected, 3);
     await w.page.keyboard.press("Delete");
-    await leave(w.page.keyboard.press("Meta+s"));
+    await w.page.keyboard.press("Meta+s");
+    await waitSaved(w);
+    await leave(w.page.keyboard.press("Meta+w"));
     assert.equal(await w.exitCode(), 0);
     const b = read(out);
     assert.deepEqual(b.boundaries, a.boundaries.filter((_, i) => i !== 3));
@@ -206,7 +216,9 @@ const scenarios = {
     await w.page.locator("#resolution").selectOption("8");
     await w.page.locator("#split-measures").click();
     assert.deepEqual((await w.state()).boundaries, amen8.boundaries);
-    await leave(w.page.keyboard.press("Meta+s"));
+    await w.page.keyboard.press("Meta+s");
+    await waitSaved(w);
+    await leave(w.page.keyboard.press("Meta+w"));
     assert.equal(await w.exitCode(), 0);
     const b = read(out);
     assert.deepEqual(b.boundaries, amen8.boundaries); assert.deepEqual(meta(b), meta(amen8));
@@ -367,8 +379,10 @@ const scenarios = {
     assert.deepEqual((await w.state()).loop, [1, n]);
     await w.page.keyboard.press("Shift+Meta+z"); await w.page.keyboard.press("Shift+Meta+z");
     assert.deepEqual((await w.state()).loop, [3, 14]);
-    await leave(w.page.locator("#save").click());
-    assert.equal(await w.exitCode(), 0, "save button");
+    await w.page.locator("#save").click();
+    await waitSaved(w);
+    await leave(w.page.locator("#close").click());
+    assert.equal(await w.exitCode(), 0, "save then close button");
     const m = read(out);
     assert.deepEqual(m.boundaries, a.boundaries.slice(2, 15), "the kit holds slices 3 to 14");
     assert.deepEqual(m.slices.map((v) => v.key), Array.from({ length: 12 }, (_, i) => 60 + i));
@@ -418,9 +432,12 @@ const scenarios = {
     assert.equal(fs.existsSync(out), false);
     await w.page.keyboard.press("2");
     await w.page.keyboard.press("Delete");
-    await leave(w.page.locator("#save").click());
-    assert.equal(await w.exitCode(), 0);
+    await w.page.locator("#save").click();
+    await waitSaved(w);
     assert.equal(read(out).slices.length, 31);
+    assert.equal(read(w.record).outcome, "saved");
+    await leave(w.page.locator("#close").click());
+    assert.equal(await w.exitCode(), 0);
     const r = read(w.record);
     assert.equal(r.exit_code, 0); assert.equal(r.outcome, "saved");
     assert.deepEqual(r.opening.boundaries, amen8.boundaries);
@@ -440,7 +457,9 @@ const scenarios = {
     const out = path.join(path.dirname(amenManifest), "buffered-out.rcy.json");
     fs.copyFileSync(src, path.join(path.dirname(amenManifest), "buffered-in.rcy.json"));
     const w = await open(path.join(path.dirname(amenManifest), "buffered-in.rcy.json"), out);
-    await leave(w.page.keyboard.press("Meta+s"));
+    await w.page.keyboard.press("Meta+s");
+    await waitSaved(w);
+    await leave(w.page.keyboard.press("Meta+w"));
     assert.equal(await w.exitCode(), 0);
     assert.equal(fs.readFileSync(out, "utf8"), text);
   },
@@ -478,7 +497,9 @@ const scenarios = {
     assert.equal(t.bpm, a.bpm); assert.equal(t.dirty, false);
     await w.page.keyboard.press("Shift+Meta+z"); await w.page.keyboard.press("Shift+Meta+z");
     assert.equal((await w.state()).bpm, 172.25);
-    await leave(type("174", "Meta+s"));
+    await type("174", "Meta+s");
+    await waitSaved(w);
+    await leave(w.page.keyboard.press("Meta+w"));
     assert.equal(await w.exitCode(), 0);
     const b = read(out);
     assert.equal(b.bpm, 174, "Save applies the typed tempo"); assert.equal(b.measures, a.measures);
@@ -508,7 +529,9 @@ const scenarios = {
     await bpmField.click(); await w.page.keyboard.press("Meta+a"); await w.page.keyboard.type("1e2");
     await w.page.locator("#save").click();
     assert.equal((await w.state()).bpm, a.bpm); assert.equal(fs.existsSync(out), false, "Save by button with a refused tempo");
-    await leave(w.page.locator("#save").click());
+    await w.page.locator("#save").click();
+    await waitSaved(w);
+    await leave(w.page.locator("#close").click());
     assert.equal(await w.exitCode(), 0);
     const bpmLine = (f) => fs.readFileSync(f, "utf8").split("\n").find((l) => l.includes('"bpm"'));
     assert.equal(bpmLine(out), bpmLine(amenManifest), "the saved tempo is the text read");
@@ -542,7 +565,9 @@ const scenarios = {
     await w.page.keyboard.press("Meta+z"); assert.deepEqual((await w.state()).order, first);
     await w.page.keyboard.press("Meta+Shift+z"); assert.deepEqual((await w.state()).order, want);
     assert.deepEqual(errors, []);
-    await leave(w.page.keyboard.press("Meta+s"));
+    await w.page.keyboard.press("Meta+s");
+    await waitSaved(w);
+    await leave(w.page.keyboard.press("Meta+w"));
     assert.equal(await w.exitCode(), 0);
     const m = read(out);
     assert.deepEqual(m.order, want); assert.deepEqual(m.boundaries, a.boundaries); assert.deepEqual(meta(m), meta(a));
@@ -554,7 +579,9 @@ const scenarios = {
     assert.deepEqual((await w2.state()).order, want);
     await w2.page.locator("#source-order").click();
     assert.deepEqual((await w2.state()).order, a.slices.map((_, i) => i + 1));
-    await leave(w2.page.keyboard.press("Meta+s"));
+    await w2.page.keyboard.press("Meta+s");
+    await waitSaved(w2);
+    await leave(w2.page.keyboard.press("Meta+w"));
     assert.equal(await w2.exitCode(), 0);
     assert.equal("order" in read(out2), false, "source order is written as no order member");
   },
@@ -588,7 +615,9 @@ const scenarios = {
     await w.page.keyboard.press("Meta+z"); assert.deepEqual((await w.state()).order, [1, 2, 2].concat(ident.slice(2)));
     await w.page.keyboard.press("Meta+Shift+z");
     assert.deepEqual(errors, []);
-    await leave(w.page.keyboard.press("Meta+s"));
+    await w.page.keyboard.press("Meta+s");
+    await waitSaved(w);
+    await leave(w.page.keyboard.press("Meta+w"));
     assert.equal(await w.exitCode(), 0);
     const m = read(out);
     // W26: no slot plays slice 1, so the kit starts at slice 2, which is saved as slice 1
@@ -624,7 +653,9 @@ const scenarios = {
     assert.deepEqual(s.order.slice(0, 3), [1, 6, 2]); assert.deepEqual(s.loop, [1, 3]);
     await w.page.keyboard.press("Space");
     assert.equal((await w.state()).playing, true);
-    await leave(w.page.keyboard.press("Meta+s"));
+    await w.page.keyboard.press("Meta+s");
+    await waitSaved(w);
+    await leave(w.page.keyboard.press("Meta+w"));
     assert.equal(await w.exitCode(), 0);
     // slots 1 6 2 name source slices 1 to 6; the kit holds those and plays three of them
     const m = read(out);
@@ -676,7 +707,9 @@ const scenarios = {
     s = await w.state();
     assert.deepEqual(s.boundaries, moved); assert.deepEqual(s.order, order);
     assert.deepEqual(errors, []);
-    await leave(w.page.keyboard.press("Meta+s"));
+    await w.page.keyboard.press("Meta+s");
+    await waitSaved(w);
+    await leave(w.page.keyboard.press("Meta+w"));
     assert.equal(await w.exitCode(), 0);
     const m = read(out);
     assert.deepEqual(m.order, order); assert.deepEqual(m.boundaries, s.boundaries); assert.ok(rising(m.boundaries));
@@ -687,6 +720,92 @@ const scenarios = {
     const s2 = await w2.state();
     assert.deepEqual(s2.order, s2.boundaries.slice(1).map((_, i) => i + 1));
     w2.kill();
+  },
+  "23 save writes without closing and Close exits cleanly": async () => {
+    const out = path.join(scratch, "live-save.rcy.json"), a = read(amenManifest);
+    const w = await open(amenManifest, out);
+    assert.equal(await w.page.locator("#close").innerText(), "Close ⌘W");
+    const s = await w.state();
+    // First edit + Save: file and run record are written while the window stays open
+    await w.page.mouse.click(xOf(s, a.boundaries[3]), midY(s));
+    await w.page.keyboard.press("Delete");
+    assert.equal((await w.state()).dirty, true);
+    await w.page.keyboard.press("Meta+s");
+    await waitSaved(w, 1);
+    let t = await w.state();
+    assert.equal(t.ready, true, "window stays open after Save");
+    assert.equal(t.dirty, false, "dirty clears after Save");
+    assert.equal(t.saved, true);
+    assert.equal(read(out).slices.length, 15);
+    assert.equal(read(w.record).final.slices.length, 15);
+    // Second edit + Save via button: updates disk live again
+    await w.page.mouse.click(xOf(s, a.boundaries[5]), midY(s));
+    await w.page.keyboard.press("Delete");
+    assert.equal((await w.state()).dirty, true);
+    await w.page.locator("#save").click();
+    await waitSaved(w, 2);
+    t = await w.state();
+    assert.equal(t.dirty, false, "dirty clears after second Save");
+    assert.equal(read(out).slices.length, 14);
+    assert.equal(read(w.record).final.slices.length, 14);
+    // Close without further edits exits 0 with no discard dialog
+    await leave(w.page.locator("#close").click());
+    assert.equal(await w.exitCode(), 0);
+    assert.equal(read(w.record).exit_code, 0);
+    assert.equal(read(w.record).outcome, "saved");
+  },
+  "24 Clip recuts to L and R, fits view, limits splits, and undoes cleanly": async () => {
+    const out = path.join(scratch, "clipped.rcy.json"), a = read(amenManifest), n = a.slices.length;
+    const w = await open(amenManifest, out);
+    assert.equal(await w.page.locator("#clip").isVisible(), true);
+    assert.equal(await w.page.locator("#clip").isDisabled(), true, "disabled while L..R covers every slice");
+    let s = await w.state();
+    const stripY = s.plot.y - 12, edge = (i) => xOf(s, a.boundaries[i]);
+    // Pull L to edge 2 (slice 3) and R to edge 6 (end of slice 6)
+    await w.page.mouse.move(edge(0) + 5, stripY); await w.page.mouse.down();
+    await w.page.mouse.move(edge(2) + 4, stripY, { steps: 6 }); await w.page.mouse.up();
+    await w.page.mouse.move(edge(n) - 5, stripY); await w.page.mouse.down();
+    await w.page.mouse.move(edge(6) - 4, stripY, { steps: 6 }); await w.page.mouse.up();
+    assert.deepEqual((await w.state()).loop, [3, 6]);
+    assert.equal(await w.page.locator("#clip").isDisabled(), false, "enabled once L..R is narrowed");
+    await w.page.locator("#clip").click();
+    s = await w.state();
+    assert.deepEqual(s.boundaries, a.boundaries.slice(2, 7), "only slices 3 to 6 remain");
+    assert.deepEqual(s.slices.map((v) => v.key), [60, 61, 62, 63]);
+    assert.deepEqual(s.slices.map((v) => v.file), ["001.wav", "002.wav", "003.wav", "004.wav"]);
+    assert.deepEqual(s.loop, [1, 4]);
+    assert.equal(await w.page.locator("#clip").isDisabled(), true, "disabled again after clip");
+    near(s.viewStart, a.boundaries[2], 1, "view zoomed to L");
+    near(s.viewEnd, a.boundaries[6], 1, "view zoomed to R");
+    // f toggles between whole file and the clipped region
+    await w.page.keyboard.press("f");
+    s = await w.state();
+    assert.equal(s.viewStart, 0); assert.equal(s.viewEnd, a.boundaries[n]);
+    await w.page.keyboard.press("f");
+    s = await w.state();
+    near(s.viewStart, a.boundaries[2], 1, "f returns to clipped region");
+    near(s.viewEnd, a.boundaries[6], 1, "f returns to clipped region end");
+    // Split by Transients stays strictly inside the clipped region
+    await w.page.locator("#split-transients").click();
+    s = await w.state();
+    assert.equal(s.boundaries[0], a.boundaries[2]);
+    assert.equal(s.boundaries[s.boundaries.length - 1], a.boundaries[6]);
+    // Undo restores the clipped state, then the full unclipped slices
+    await w.page.keyboard.press("Meta+z");
+    assert.deepEqual((await w.state()).boundaries, a.boundaries.slice(2, 7));
+    await w.page.keyboard.press("Meta+z");
+    s = await w.state();
+    assert.deepEqual(s.boundaries, a.boundaries);
+    assert.deepEqual(s.loop, [3, 6]);
+    // Redo clip, save, and verify export accepts the clipped manifest
+    await w.page.keyboard.press("Shift+Meta+z");
+    await w.page.keyboard.press("Meta+s");
+    await waitSaved(w);
+    await leave(w.page.keyboard.press("Meta+w"));
+    assert.equal(await w.exitCode(), 0);
+    const m = read(out);
+    assert.deepEqual(m.boundaries, a.boundaries.slice(2, 7));
+    acceptedByExport(out);
   },
 };
 
