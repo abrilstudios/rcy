@@ -35,13 +35,3 @@ jobs:
           node export/rcy-export --preset amen_classic --out "$RUNNER_TEMP/amen" --exs --buffer-ms 20
           test -s "$RUNNER_TEMP/amen/016.wav"
           test -s "$RUNNER_TEMP/amen/amen.rcy.json"
-
-  hardware:
-    name: Hardware tools, offline
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-      - run: uv run --project hardware rcy-s2800-agent param ZPLAY1
-      - run: uv run --project hardware rcy-s2800 --help
-      - run: uv run --project hardware rcy-mpc --help

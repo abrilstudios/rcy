@@ -422,4 +422,3 @@ NODE_PATH=tools/window-runtime/node_modules node docs/screenshots/capture.js \
 | `harness/`, `bin/` | Step definitions and tooling for the Gherkin scenarios and for generating a program from its specification. |
 | `INVARIANTS.md`, `VALIDATION.md`, `BASELINE.md`, `DEFERRED.md` | Rules and records for that generation process. |
 | `research/` | Notes on the behaviour of the earlier Python application. |
-| `hardware/` | MIDI tools for the Akai S2800, the MPC2000XL and the EP-133. See `hardware/README.md`. |
