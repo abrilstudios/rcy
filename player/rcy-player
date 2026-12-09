@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // rcy-player: plays a kit the way a sampler would, to check a kit by ear.
 //
-//   rcy-player KIT_DIR [LOOPS] [BPM] [--out FILE.wav]
+//   rcy-player KIT_DIR [LOOPS] [BPM] [--keep-pitch] [--out FILE.wav]
 //
 // KIT_DIR holds <name>.mid, <name>.sfz and the slices, as rcy-export writes
 // them, where <name> is the directory's name. Each note of the MIDI file
@@ -34,6 +34,9 @@ const BLOCK_FRAMES = 4096;   // parameter: frames per write to `play`, about 93 
 function refuse(why) { console.error("rcy-player: " + why); process.exit(2); }
 const argv = process.argv.slice(2);
 let outFile = null;
+let keepPitch = false;
+const kp = argv.indexOf("--keep-pitch");
+if (kp !== -1) { keepPitch = true; argv.splice(kp, 1); }
 const at = argv.indexOf("--out");
 if (at !== -1) {
   if (at + 1 >= argv.length) refuse("--out needs a file");
@@ -41,7 +44,7 @@ if (at !== -1) {
   argv.splice(at, 2);
 }
 const [dir, loopsArg, bpmArg] = argv;
-if (!dir || argv.length > 3) refuse("usage: rcy-player KIT_DIR [LOOPS|forever] [BPM] [--out FILE.wav]");
+if (!dir || argv.length > 3) refuse("usage: rcy-player KIT_DIR [LOOPS|forever] [BPM] [--keep-pitch] [--out FILE.wav]");
 if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) refuse("no such directory: " + dir);
 const forever = loopsArg === "forever";
 const loops = forever ? Infinity : loopsArg === undefined ? 1 : Number(loopsArg);
@@ -107,16 +110,17 @@ function load() {
   const rate = any.rate, ch = any.channels;
   const fileBpm = 6e7 / usPerQuarter;
   const ratio = bpmArg ? Number(bpmArg) / fileBpm : 1;
+  const pitchRatio = keepPitch ? 1 : ratio;
   notes.sort((a, b) => a.tick - b.tick);
   for (const n of notes) {
     n.r = regions.get(n.key);
     if (!n.r) throw new Error(`the MIDI file plays key ${n.key} and the SFZ file has no region for it`);
     const srcFrames = (n.r.end === null ? n.r.w.data.length / (2 * ch) : n.r.end + 1) - n.r.offset;
-    n.full = Math.floor(srcFrames / ratio);
+    n.full = Math.floor(srcFrames / pitchRatio);
     n.gain = n.vel / 100; // velocity 100, the kit's own, is unity
   }
   const frameOf = (tick) => Math.round(tick / division * usPerQuarter / 1e6 * rate / ratio);
-  return { notes, endTick, rate, ch, fileBpm, ratio, frameOf };
+  return { notes, endTick, rate, ch, fileBpm, ratio, pitchRatio, frameOf };
 }
 const stamp = () => [midFile, sfzFile].map((f) => (fs.existsSync(f) ? fs.statSync(f).mtimeMs : "missing")).join(" ");
 
@@ -149,7 +153,7 @@ function following() {
     } else passTick += kit.endTick;
   }
   const n = kit.notes[idx];
-  return { r: n.r, gain: n.gain, full: n.full, ratio: kit.ratio, at: base + kit.frameOf(passTick + n.tick) };
+  return { r: n.r, gain: n.gain, full: n.full, ratio: kit.pitchRatio, at: base + kit.frameOf(passTick + n.tick) };
 }
 // One voice: a note ends where the next begins, with a fade so the cut doesn't click.
 let cur = null, nxt = following(), pos = 0;
@@ -181,7 +185,7 @@ function next(n) {
   return out;
 }
 
-const report = (extra) => console.log(JSON.stringify({ bpm: kit.fileBpm * kit.ratio, semitones: +(12 * Math.log2(kit.ratio)).toFixed(2), loops: forever ? "forever" : loops, ...extra }));
+const report = (extra) => console.log(JSON.stringify({ bpm: +(kit.fileBpm * kit.ratio).toFixed(2), semitones: +(12 * Math.log2(kit.pitchRatio)).toFixed(2), keep_pitch: keepPitch, loops: forever ? "forever" : loops, ...extra }));
 if (outFile) {
   const blocks = [];
   for (let b = next(BLOCK_FRAMES); b.length; b = next(BLOCK_FRAMES)) blocks.push(b);
