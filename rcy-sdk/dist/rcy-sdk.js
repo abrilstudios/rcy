@@ -246,6 +246,12 @@ const MANIFEST_VERSION = 1;
      
                                                                             
                                                                              
+                              
+     
+                   
+     
+                                                                            
+                                                                             
                                            
      
                    
@@ -254,6 +260,24 @@ const MANIFEST_VERSION = 1;
 /** The whole number of frames nearest `ms` milliseconds at `sampleRate`. */
 function bufferFrames(ms        , sampleRate        )         {
   return Math.round(ms * sampleRate / 1000);
+}
+
+/**
+ * The gain of the frame `k` frames after a slice's first frame when the slice
+ * sounds for `decayFrames` frames, ending with a fade to zero over its last
+ * `fadeFrames` frames (at least 1). The fade gain is t^`power`, t falling from
+ * 1 at the fade's first frame to 0 at its last. Frames at or after
+ * `decayFrames` have gain 0; frames before the slice (k < 0) have gain 1.
+ * A `decayFrames` of 0 means no decay: every gain is 1.
+ */
+function decayGain(k        , decayFrames        , fadeFrames        , power        )         {
+  if (decayFrames <= 0 || k < 0) return 1;
+  if (k >= decayFrames) return 0;
+  const f = Math.max(1, Math.min(fadeFrames, decayFrames));
+  const i = k - (decayFrames - f);
+  if (i < 0) return 1;
+  const t = f === 1 ? 0 : 1 - i / (f - 1);
+  return Math.pow(t, power);
 }
 
 /**
@@ -300,6 +324,7 @@ function manifestText(m          )         {
     `  "bpm": ${shortestWithPoint(m.bpm)},`,
     `  "measures": ${m.measures},`,
     ...((m.bufferMs ?? 0) > 0 ? [`  "buffer_ms": ${m.bufferMs},`] : []),
+    ...((m.decayMs ?? 0) > 0 ? [`  "decay_ms": ${m.decayMs},`] : []),
     '  "region": {',
     `    "start": ${b[0]},`,
     `    "end": ${b[b.length - 1]}`,
@@ -343,7 +368,7 @@ function sfzText(m          , dialect                     , sourceFrames        
     return s.role === "" ? line : `${line} // ${s.role}`;
   }).join("\n");
 }
-return { MANIFEST_VERSION, bufferFrames, slicePoints, jsonString, manifestText, sfzText };
+return { MANIFEST_VERSION, bufferFrames, decayGain, slicePoints, jsonString, manifestText, sfzText };
 })();
 const m_exs = (() => {
 // Logic Pro Sampler instrument (.exs), little-endian block layout: one zone

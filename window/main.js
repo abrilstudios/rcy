@@ -47,6 +47,12 @@
   // places, the precision rcy-export prints a tempo with. The stored tempo is
   // not rounded.
   const TEMPO_DECIMALS = 2;
+  // Milliseconds. The largest decay accepted, rcy-export's bound (SPEC.md MAX_DECAY_MS).
+  const MAX_DECAY_MS = 10000;
+  // Ratios (unitless). The play tempo over the kit's tempo stays within these, so a
+  // rendered loop stays a few times the break's length.
+  const MIN_PLAY_RATIO = 0.25;
+  const MAX_PLAY_RATIO = 4;
 
   // Beats per measure. Every source is treated as 4/4, as in rcy-export (SPEC.md BEATS_PER_MEASURE).
   const BEATS_PER_MEASURE = 4;
@@ -58,6 +64,7 @@
   const CONSTANTS = {
     FIRST_KEY, LAST_KEY, MIN_VIEW_FRAMES, ZOOM_STEP, PICK_PIXELS, FLAG_PIXELS, TAIL_FADE_MS,
     TAIL_FADE_POWER, DEFAULT_RESOLUTION, DEFAULT_SENSITIVITY, AUDITION_KEYS, TEMPO_DECIMALS, BEATS_PER_MEASURE,
+    MAX_DECAY_MS, MIN_PLAY_RATIO, MAX_PLAY_RATIO,
   };
 
   // ---------------------------------------------------------------------
@@ -246,6 +253,12 @@
       refuse(`channels ${JSON.stringify(m.channels)} differs from the source's ${wav.channels}`);
     }
 
+    // 9. decay_ms, when present, as rcy-export reads it (SPEC.md R26).
+    const hasDecay = Object.prototype.hasOwnProperty.call(m, "decay_ms");
+    if (hasDecay && (!Number.isInteger(m.decay_ms) || m.decay_ms < 0 || m.decay_ms > MAX_DECAY_MS)) {
+      refuse(`decay_ms ${JSON.stringify(m.decay_ms)} is not an integer from 0 to ${MAX_DECAY_MS}`);
+    }
+
     return {
       manifestPath,
       outPath,
@@ -257,6 +270,7 @@
       bpm: m.bpm,
       measures: m.measures,
       bufferMs: Number.isInteger(m.buffer_ms) && m.buffer_ms > 0 ? m.buffer_ms : 0,
+      decayMs: hasDecay ? m.decay_ms : 0,
       boundaries: b.slice(),
       slices,
       order,
@@ -296,13 +310,14 @@
     return typeof bpm === "number" && Number.isFinite(bpm) && rcySdk.tempoWritable(bpm);
   }
 
-  function saveManifest(boundaries, slices, bpm, order) {
+  function saveManifest(boundaries, slices, bpm, order, decayMs) {
     if (!validEdit(boundaries, slices)) return { ok: false, error: "the edit is not a valid manifest" };
     if (!Array.isArray(order) || order.length < 1 ||
         !order.every((v) => Number.isInteger(v) && v >= 0 && v < slices.length)) {
       return { ok: false, error: "the slice order is not valid" };
     }
     if (!validTempo(bpm)) return { ok: false, error: "the tempo cannot be written to MIDI" };
+    if (!Number.isInteger(decayMs) || decayMs < 0 || decayMs > MAX_DECAY_MS) return { ok: false, error: "the decay is not valid" };
     const rel = path.relative(path.dirname(launch.outPath), launch.sourcePath).split(path.sep).join("/");
     let text;
     try {
@@ -313,6 +328,7 @@
         bpm,
         measures: launch.measures,
         bufferMs: launch.bufferMs,
+        decayMs,
         boundaries,
         slices: slices.map((s) => ({ key: s.key, file: s.file, role: s.role })),
         order: order.map((v) => v + 1),
@@ -375,7 +391,11 @@
     let slices = [];
     let order = [];
     let bpm = 0; // beats per minute; the manifest's value until the tempo control or --bpm changes it
-    let tempoSession = null; // the history position of the latest edit while it is a tempo change
+    let decay = 0; // milliseconds each slice sounds (W29); 0 is whole
+    let decaySession = null; // the history position of the latest edit while it is a decay change
+    let playBpm = null; // W30: the tempo audition plays at; null is the kit's tempo
+    let playMode = "time"; // W30: "time" keeps each slice's pitch, "pitch" resamples
+    let tempoSession = null; decaySession = null; // the history position of the latest edit while it is a tempo change
     let history = []; // snapshots; history[0] is the manifest as read
     let hpos = 0;
     let savedSnapshot = null; // history entry matching the last saved (or initial) file
@@ -399,6 +419,9 @@
     const rngSensitivity = $("sensitivity");
     const sensValue = $("sens-value");
     const fldTempo = $("bpm");
+    const fldDecay = $("decay");
+    const fldPlay = $("play-bpm");
+    const selPlayMode = $("play-mode");
     const statusReadout = $("status-readout");
     const statusMsg = $("status-msg");
     const dialog = $("discard-confirm");
@@ -425,6 +448,9 @@
         candidate: candidate ? candidate.slice() : null,
         playing: voice !== null,
         bpm,
+        decay,
+        playBpm: playBpm === null ? bpm : playBpm,
+        playMode,
         dirty: isDirty(),
         saved: hasSaved,
         saves: saveCount,
@@ -447,7 +473,7 @@
       return { b: base.b.slice(), s: copySlices(base.s) };
     }
     // A snapshot holds source-order boundaries and slices, the tempo and the order.
-    const snapshot = () => { const src = toSource(); return { b: src.b, s: src.s, bpm, o: order.slice(), l: [loopA, loopE] }; };
+    const snapshot = () => { const src = toSource(); return { b: src.b, s: src.s, bpm, decay, o: order.slice(), l: [loopA, loopE] }; };
     // W25: a shown line stands for a source cut: the start of the slice in the slot on its
     // right, and the last line for the end of the last slot's slice.
     function sourceCut(i) {
@@ -496,7 +522,7 @@
     function toSourceOrder() {
       if (!reordered()) return;
       const src = toSource();
-      applySnapshot({ b: src.b, s: src.s, bpm, o: identity(src.s.length) });
+      applySnapshot({ b: src.b, s: src.s, bpm, decay, o: identity(src.s.length) });
       slot = null; clip = null;
     }
     // Lays the audio out for the order: before L and after R as the source, between them the
@@ -564,18 +590,21 @@
       arrange(snap.b);
       bpm = snap.bpm;
       showTempo();
+      decay = snap.decay || 0;
+      showDecay();
+      showPlay();
       if (selected !== null && selected >= boundaries.length) selected = null;
     }
 
     function commit(b, s, sel, o, l) {
       history.length = hpos + 1;
-      history.push({ b: b.slice(), s: copySlices(s), bpm, o: o ? o.slice() : identity(s.length), l: l ? l.slice() : null });
+      history.push({ b: b.slice(), s: copySlices(s), bpm, decay, o: o ? o.slice() : identity(s.length), l: l ? l.slice() : null });
       hpos = history.length - 1;
       applySnapshot(history[hpos]);
       selected = sel === undefined ? selected : sel;
       if (selected !== null && selected >= boundaries.length) selected = null;
       transientSession = null;
-      tempoSession = null;
+      tempoSession = null; decaySession = null;
       const rec = { what: "", boundaries: toSource().b, slices: toSource().s.length, bpm };
       if (reordered()) rec.order = order.map((v) => v + 1);
       lastEdit = logEvent("edit", rec);
@@ -603,7 +632,7 @@
       history.push(snapshot());
       hpos = history.length - 1;
       transientSession = null;
-      tempoSession = null;
+      tempoSession = null; decaySession = null;
       const text = `Loop: slot ${a + 1} to slot ${e} (${e - a} slice${e - a === 1 ? "" : "s"})`;
       lastEdit = logEvent("edit", { what: text, boundaries: toSource().b, slices: toSource().s.length, bpm, order: order.map((v) => v + 1), loop: [a + 1, e] });
       if (looping) playLoop();
@@ -621,7 +650,7 @@
       if (follows && tempoText(history[hpos - 1].bpm) === tempoText(value)) {
         history.length = hpos;
         hpos--;
-        tempoSession = null;
+        tempoSession = null; decaySession = null;
       } else {
         if (follows) history[hpos].bpm = value;
         else {
@@ -657,10 +686,94 @@
       return true;
     }
 
+    // W29: the decay is an edit like the tempo; a run of changes is one undo step.
+    function showDecay() { fldDecay.value = String(decay); }
+    function setDecay(value) {
+      if (value === decay) return;
+      const follows = decaySession !== null && decaySession === hpos && hpos === history.length - 1;
+      if (follows && (history[hpos - 1].decay || 0) === value) {
+        history.length = hpos;
+        hpos--;
+        decaySession = null;
+      } else {
+        if (follows) history[hpos].decay = value;
+        else {
+          history.length = hpos + 1;
+          history.push(Object.assign(snapshot(), { decay: value }));
+          hpos = history.length - 1;
+        }
+        decaySession = hpos;
+      }
+      const t = decaySession;
+      applySnapshot(history[hpos]);
+      decaySession = t;
+      transientSession = null;
+      tempoSession = null;
+      logEvent("edit", { what: `Decay ${decay} ms`, boundaries: toSource().b, slices: slices.length, bpm, decay });
+      message(decay === 0 ? "Decay off: every slice sounds whole" : `Decay ${decay} ms`);
+      changed();
+      replay();
+    }
+    // Returns false when the text was refused.
+    function onDecay() {
+      if (!ready) return true;
+      const text = fldDecay.value.trim();
+      if (text === String(decay)) return true;
+      const v = text === "" ? 0 : Number(text);
+      if (!(text === "" || /^\d+$/.test(text)) || v > K.MAX_DECAY_MS) {
+        showDecay();
+        tempoRefused = true; // the press now being handled does not save or close
+        message(`Decay not changed: it must be a whole number of milliseconds from 0 to ${K.MAX_DECAY_MS}`, true);
+        return false;
+      }
+      setDecay(v);
+      return true;
+    }
+    // W30: the play tempo and mode change only what is heard.
+    function showPlay() {
+      fldPlay.placeholder = tempoText(bpm);
+      fldPlay.value = playBpm === null ? "" : tempoText(playBpm);
+      selPlayMode.value = playMode;
+    }
+    function onPlayBpm() {
+      if (!ready) return true;
+      const text = fldPlay.value.trim();
+      if (text === "") { if (playBpm !== null) { playBpm = null; playChanged(); } return true; }
+      if (playBpm !== null && text === tempoText(playBpm)) return true;
+      const v = Number(text);
+      const r = v / bpm;
+      if (!info.tempoGrammar.test(text) || !(r >= K.MIN_PLAY_RATIO && r <= K.MAX_PLAY_RATIO)) {
+        showPlay();
+        tempoRefused = true;
+        message(`Play tempo not changed: it must be a number of beats per minute from ${tempoText(bpm * K.MIN_PLAY_RATIO)} to ${tempoText(bpm * K.MAX_PLAY_RATIO)}`, true);
+        return false;
+      }
+      playBpm = v;
+      playChanged();
+      return true;
+    }
+    function setPlayMode(m) {
+      if (m === playMode) return;
+      playMode = m;
+      playChanged();
+    }
+    function playChanged() {
+      showPlay();
+      logEvent("play-at", { bpm: playBpm === null ? bpm : playBpm, mode: playMode });
+      message(`Playing at ${tempoText(playBpm === null ? bpm : playBpm)} bpm, ${playMode === "time" ? "same pitch" : "pitch follows tempo"}`);
+      replay();
+    }
+    // A loop that is playing goes on from where it is with what changed.
+    function replay() {
+      if (!voice || !voice.loop) return;
+      const f = Math.floor(playheadFrame());
+      playLoop(f >= boundaries[loopA] && f < boundaries[loopE] ? f : undefined);
+    }
+
     function undo() {
       if (drag) return;
       transientSession = null;
-      tempoSession = null;
+      tempoSession = null; decaySession = null;
       if (hpos === 0) { message("Nothing to undo"); return; }
       hpos--;
       applySnapshot(history[hpos]);
@@ -672,7 +785,7 @@
     function redo() {
       if (drag) return;
       transientSession = null;
-      tempoSession = null;
+      tempoSession = null; decaySession = null;
       if (hpos >= history.length - 1) { message("Nothing to redo"); return; }
       hpos++;
       applySnapshot(history[hpos]);
@@ -694,7 +807,7 @@
       selected = null;
       editCursor = null;
       transientSession = null;
-      tempoSession = null;
+      tempoSession = null; decaySession = null;
       lastEdit = logEvent("edit", { what: text, boundaries: src.b, slices: slices.length, bpm, order: order.map((v) => v + 1) });
       message(text);
       changed();
@@ -1319,46 +1432,67 @@
       scheduleOverlay();
     }
 
-    function startVoice(src, from, to, loop, L, R) {
+    // rate: shown frames per output frame, so the playhead keeps to the grid of the play tempo (W30).
+    function startVoice(src, from, to, loop, L, R, rate) {
       stopAudio(); // one voice: a hard cut
       if (actx.state === "suspended") actx.resume().catch(() => {});
       src.connect(actx.destination);
-      const v = { src, t0: actx.currentTime, w0: performance.now(), from, to, loop, L, R, timer: 0 };
+      const r = rate || 1;
+      const v = { src, t0: actx.currentTime, w0: performance.now(), from, to, loop, L, R, rate: r, timer: 0 };
       src.onended = () => { if (voice === v) { voice = null; scheduleOverlay(); } };
       voice = v;
       if (!loop) {
         // in case the audio clock doesn't run (no output device), end by the wall clock
-        v.timer = setTimeout(() => { if (voice === v) stopAudio(); }, ((to - from) / sr) * 1000 + 400);
+        v.timer = setTimeout(() => { if (voice === v) stopAudio(); }, ((to - from) / sr / r) * 1000 + 400);
       }
       scheduleOverlay();
       animatePlayhead();
     }
 
-    // Plays frames [from, to) exactly, ending with the tail fade.
-    function playRange(from, to) {
-      if (!(to > from)) return;
-      logEvent("play", { from, to });
-      const len = to - from;
-      const buf = actx.createBuffer(nch, len, sr);
-      const fadeLen = Math.min(len, Math.max(1, Math.round((K.TAIL_FADE_MS * sr) / 1000)));
+    // W30: the play tempo over the kit's tempo.
+    function playRatio() { return playBpm === null ? 1 : playBpm / bpm; }
+    // W29: the frames a slice sounds; 0 is the whole slice.
+    // the whole number of frames nearest the decay, as rcySdk.bufferFrames gives it to rcy-export (SPEC.md R26)
+    function decayLength() { return decay > 0 ? Math.round((decay * sr) / 1000) : 0; }
+    // Copies shown frames [from, end) into channel arrays at position at, ending with the tail fade when fade.
+    function putFrames(out, at, from, end, fade) {
+      const len = end - from;
+      const fadeLen = fade ? Math.min(len, Math.max(1, Math.round((K.TAIL_FADE_MS * sr) / 1000))) : 0;
       for (let c = 0; c < nch; c++) {
-        const d = f32[c].slice(from, to);
+        const d = f32[c].subarray(from, end);
+        out[c].set(d, at);
         for (let i = 0; i < fadeLen; i++) {
           // t falls from 1 at the fade's first frame to 0 at the slice's last frame
           const t = fadeLen === 1 ? 0 : 1 - i / (fadeLen - 1);
-          d[len - fadeLen + i] *= Math.pow(t, K.TAIL_FADE_POWER);
+          out[c][at + len - fadeLen + i] = d[len - fadeLen + i] * Math.pow(t, K.TAIL_FADE_POWER);
         }
-        buf.copyToChannel(d, c);
       }
+    }
+    // Plays shown frames [from, to) of the slice that starts at sliceStart: up to the decay
+    // (W29), ending with the tail fade, resampled by the play ratio in pitch mode (W30).
+    function playRange(from, to, sliceStart) {
+      const D = decayLength();
+      const s0 = sliceStart === undefined ? from : sliceStart;
+      const end = D > 0 ? Math.min(to, s0 + D) : to;
+      if (!(end > from)) { message("Nothing to hear here: the decay has silenced this part of the slice"); return; }
+      logEvent("play", { from, to: end });
+      const len = end - from;
+      const buf = actx.createBuffer(nch, len, sr);
+      const out = [];
+      for (let c = 0; c < nch; c++) out.push(new Float32Array(len));
+      putFrames(out, 0, from, end, true);
+      for (let c = 0; c < nch; c++) buf.copyToChannel(out[c], c);
       const src = actx.createBufferSource();
       src.buffer = buf;
+      const rate = playMode === "pitch" ? playRatio() : 1;
+      src.playbackRate.value = rate;
       src.start();
-      startVoice(src, from, to, false, from, to);
+      startVoice(src, from, end, false, from, end, rate);
     }
 
     function playSlice(k) { // k 0-based
       if (k < 0 || k >= slices.length) return;
-      playRange(boundaries[k], boundaries[k + 1]);
+      playRange(boundaries[k], boundaries[k + 1], boundaries[k]);
     }
 
     function ensureFullBuffer() {
@@ -1367,21 +1501,69 @@
         for (let c = 0; c < nch; c++) fullBuffer.copyToChannel(f32[c], c);
       }
     }
+    // Plain playback: the audio as recorded, sped up or slowed down by its rate.
+    const plain = () => decayLength() === 0 && (playRatio() === 1 || playMode === "pitch");
+    // W30: shown frames [A, B) as a sampler plays the kit. Each slot (and the unsliced
+    // audio either side of the region) starts at its place on the play tempo's grid in
+    // time mode, or the source's in pitch mode, and sounds until the decay or the next
+    // slot's start, whichever is first; a slot followed by silence or cut short ends
+    // with the tail fade. Returns the buffer and the rate it plays at.
+    function render(A, B) {
+      const r = playRatio();
+      const scale = playMode === "time" ? r : 1;
+      const D = decayLength();
+      const segs = [];
+      for (let a = A; a < B;) {
+        const k = sliceAt(a);
+        let b, s0 = null;
+        if (k >= 0) { b = Math.min(B, boundaries[k + 1]); s0 = boundaries[k]; }
+        else if (a < boundaries[0]) b = Math.min(B, boundaries[0]);
+        else b = B;
+        segs.push({ a, b, s0 });
+        a = b;
+      }
+      const total = Math.max(1, Math.round((B - A) / scale));
+      const out = [];
+      for (let c = 0; c < nch; c++) out.push(new Float32Array(total));
+      segs.forEach((g, i) => {
+        const p = Math.round((g.a - A) / scale);
+        const q = i + 1 < segs.length ? Math.round((segs[i + 1].a - A) / scale) : total;
+        let end = g.b;
+        if (g.s0 !== null && D > 0) end = Math.min(end, g.s0 + D);
+        end = Math.min(end, g.a + (q - p));
+        if (end <= g.a) return;
+        putFrames(out, p, g.a, end, end < g.b || p + (end - g.a) < q);
+      });
+      const buf = actx.createBuffer(nch, total, sr);
+      for (let c = 0; c < nch; c++) buf.copyToChannel(out[c], c);
+      return { buf, scale, rate: playMode === "pitch" ? r : 1 };
+    }
     // Plays L to R looping, starting at frame from (L when omitted), which lies in [L, R).
     function playLoop(from) {
       const L = boundaries[loopA];
       const R = boundaries[loopE];
       const start = from === undefined ? L : from;
-      ensureFullBuffer();
+      const r = playRatio();
       const src = actx.createBufferSource();
-      src.buffer = fullBuffer;
       // SPEC-GAP: W18's tail fade is for slices; the L-to-R loop plays the
       // region's frames unfaded, so the loop point is heard as recorded.
       src.loop = true;
-      src.loopStart = L / sr;
-      src.loopEnd = R / sr;
-      src.start(0, start / sr);
-      startVoice(src, start, R, true, L, R);
+      if (plain()) {
+        ensureFullBuffer();
+        src.buffer = fullBuffer;
+        src.loopStart = L / sr;
+        src.loopEnd = R / sr;
+        src.playbackRate.value = r;
+        src.start(0, start / sr);
+      } else {
+        const g = render(L, R);
+        src.buffer = g.buf;
+        src.loopStart = 0;
+        src.loopEnd = g.buf.length / sr;
+        src.playbackRate.value = g.rate;
+        src.start(0, Math.min(g.buf.length - 1, Math.round((start - L) / g.scale)) / sr);
+      }
+      startVoice(src, start, R, true, L, R, r);
       voice.transport = true;
     }
     // W27: Space plays from the cursor. Inside the loop it plays on to R and then loops;
@@ -1392,19 +1574,28 @@
       const f = editCursor;
       if (f === null || f >= N) { playLoop(); return; }
       if (f >= L && f < R) { playLoop(f); return; }
-      ensureFullBuffer();
       logEvent("play", { from: f, to: N });
+      const r = playRatio();
       const src = actx.createBufferSource();
-      src.buffer = fullBuffer;
-      src.start(0, f / sr);
-      startVoice(src, f, N, false, f, N);
+      if (plain()) {
+        ensureFullBuffer();
+        src.buffer = fullBuffer;
+        src.playbackRate.value = r;
+        src.start(0, f / sr);
+      } else {
+        const g = render(f, N);
+        src.buffer = g.buf;
+        src.playbackRate.value = g.rate;
+        src.start();
+      }
+      startVoice(src, f, N, false, f, N, r);
       voice.transport = true;
     }
 
     function playheadFrame() {
       if (!voice) return null;
       const el = actx.state === "running" ? actx.currentTime - voice.t0 : (performance.now() - voice.w0) / 1000;
-      const d = Math.max(0, el) * sr;
+      const d = Math.max(0, el) * sr * voice.rate;
       if (voice.loop) return voice.L + ((voice.from - voice.L + d) % (voice.R - voice.L));
       return Math.min(voice.to, voice.from + d);
     }
@@ -1511,7 +1702,7 @@
     }
     function runReport(dirtyOverride) {
       const k = kept();
-      return { opening, events, final: { boundaries: k.b, slices: k.s, order: k.o.map((v) => v + 1), bpm, dirty: dirtyOverride === undefined ? isDirty() : dirtyOverride } };
+      return { opening, events, final: { boundaries: k.b, slices: k.s, order: k.o.map((v) => v + 1), bpm, decay_ms: decay, dirty: dirtyOverride === undefined ? isDirty() : dirtyOverride } };
     }
     let expectSlices = null;
     let painted = false; // the first frame after load has been presented
@@ -1600,7 +1791,7 @@
         // boundary's line; its table row, unlike the others, names no exception.
         const f = pointerFrame(x);
         const k = sliceAt(f);
-        if (k >= 0) playRange(f, boundaries[k + 1]);
+        if (k >= 0) playRange(f, boundaries[k + 1], boundaries[k]);
         return;
       }
       if (pick !== null) {
@@ -1778,6 +1969,21 @@
       // SPEC-GAP: Cmd is the shortcut modifier on macOS and Ctrl elsewhere;
       // either is accepted on every platform, so a driver can't pick wrong.
       const inTempo = document.activeElement === fldTempo;
+      // The decay and play tempo fields keep their keys the same way (W29, W30).
+      const field = document.activeElement === fldDecay ? { el: fldDecay, apply: onDecay, restore: showDecay }
+        : document.activeElement === fldPlay ? { el: fldPlay, apply: onPlayBpm, restore: showPlay } : null;
+      if (field) {
+        if ((e.metaKey || e.ctrlKey) && !e.altKey && (lower === "s" || lower === "w")) {
+          const ok = field.apply();
+          field.el.blur();
+          if (!ok) { e.preventDefault(); e.stopPropagation(); return; }
+        } else if ((e.metaKey || e.ctrlKey) && !e.altKey && lower === "z") { field.restore(); field.el.blur(); }
+        else if (!(e.metaKey || e.ctrlKey || e.altKey)) {
+          if (key === "Enter") { e.preventDefault(); field.apply(); field.el.blur(); }
+          else if (key === "Escape") { e.preventDefault(); field.restore(); field.el.blur(); }
+          return;
+        } else if (e.metaKey || e.ctrlKey) return;
+      }
       if ((e.metaKey || e.ctrlKey) && !e.altKey) {
         // Save and Close first apply a tempo still being typed and do not act
         // if it is refused; Undo and Redo discard it.
@@ -1831,6 +2037,8 @@
         zoomKey(false);
       } else if (lower === "l" && e.shiftKey) {
         loopFromCandidate();
+      } else if (lower === "m") {
+        setPlayMode(playMode === "time" ? "pitch" : "time");
       } else if (lower === "f") {
         const L = boundaries[0], R = boundaries[boundaries.length - 1];
         const clipped = L > 0 || R < N;
@@ -1873,7 +2081,7 @@
       message("Saving…");
       let r;
       try {
-        r = await ipcRenderer.invoke("rcy-save", { boundaries: k.b, slices: k.s, order: k.o, bpm, report: runReport(false) });
+        r = await ipcRenderer.invoke("rcy-save", { boundaries: k.b, slices: k.s, order: k.o, bpm, decay, report: runReport(false) });
       } catch (err) {
         r = { ok: false, error: String(err && err.message ? err.message : err) };
       }
@@ -1885,7 +2093,7 @@
       hasSaved = true;
       saveCount++;
       savedSnapshot = history[hpos];
-      tempoSession = null;
+      tempoSession = null; decaySession = null;
       transientSession = null;
       updateButtons();
       message("Saved");
@@ -2513,8 +2721,15 @@
     rngSensitivity.addEventListener("change", onSensitivity);
     fldTempo.addEventListener("input", () => { tempoTouched = true; });
     fldTempo.addEventListener("change", onTempo);
+    fldDecay.addEventListener("change", onDecay);
+    fldPlay.addEventListener("change", onPlayBpm);
+    selPlayMode.addEventListener("change", () => { selPlayMode.blur(); setPlayMode(selPlayMode.value); });
     // A press on the waveform ends typing in the tempo control.
-    overCanvas.addEventListener("mousedown", () => { if (document.activeElement === fldTempo) { onTempo(); fldTempo.blur(); } }, true);
+    overCanvas.addEventListener("mousedown", () => {
+      if (document.activeElement === fldTempo) { onTempo(); fldTempo.blur(); }
+      else if (document.activeElement === fldDecay) { onDecay(); fldDecay.blur(); }
+      else if (document.activeElement === fldPlay) { onPlayBpm(); fldPlay.blur(); }
+    }, true);
     $("discard-yes").addEventListener("click", () => ipcRenderer.send("rcy-exit", hasSaved ? 0 : 3, runReport()));
     $("discard-no").addEventListener("click", () => { dialog.hidden = true; $("discard-no").blur(); });
     ipcRenderer.on("rcy-close-request", () => requestClose());
@@ -2539,7 +2754,7 @@
       }
       pyramid = f32.map(buildPyramid);
       srcF32 = f32; srcI16 = i16; srcPyramid = pyramid; srcN = N;
-      applySnapshot({ b: init.boundaries, s: init.slices, bpm: init.bpm, o: init.order });
+      applySnapshot({ b: init.boundaries, s: init.slices, bpm: init.bpm, decay: init.decay, o: init.order });
       history = [snapshot()];
       hpos = 0;
       savedSnapshot = history[0];
@@ -2568,7 +2783,7 @@
       if (o.task !== null) { $("task-text").textContent = o.task; $("task").hidden = false; }
       if (o.task !== null || expectSlices !== null) { $("task").hidden = false; onResize(); }
       events = [];
-      tempoSession = null;
+      tempoSession = null; decaySession = null;
       opening = { boundaries: toSource().b, slices: toSource().s, order: order.map((v) => v + 1), bpm, viewStart, viewEnd, selected,
                   resolution: Number(selResolution.value), sensitivity: Number(rngSensitivity.value) };
       changed();
@@ -2656,6 +2871,16 @@
     <label for="bpm">tempo</label>
     <input id="bpm" type="number" step="any" min="0" tabindex="-1" title="Beats per minute saved with the kit; the audio is not changed">
     <label for="bpm">bpm</label>
+    <label for="decay">decay</label>
+    <input id="decay" type="number" step="1" min="0" max="10000" tabindex="-1" title="Each slice sounds this many milliseconds, then fades out; 0 plays it whole. Saved with the kit and printed into its slices">
+    <label for="decay">ms</label>
+  </div>
+  <div class="group">
+    <label for="play-bpm">play at</label>
+    <input id="play-bpm" type="number" step="any" min="0" tabindex="-1" title="Tempo to hear the slices at; empty is the kit's tempo. Not saved">
+    <select id="play-mode" tabindex="-1" title="M switches. Time: each slice keeps its pitch and starts on the play tempo's grid. Pitch: the slices are resampled, so pitch follows tempo">
+      <option value="time">same pitch</option><option value="pitch">pitch follows</option>
+    </select>
   </div>
   <div class="group">
     <button id="add-cut" type="button" tabindex="-1" disabled title="Adds a cut where you last clicked the waveform">Add cut</button>
@@ -2672,7 +2897,7 @@
 </div>
 <div id="task" hidden><span id="task-text"></span><span id="expect"></span></div>
 <div id="area"><canvas id="wave"></canvas><canvas id="over"></canvas></div>
-<div id="hint">Click the strip to hear a slice, the waveform to place the cursor · drag a line to move it · drag a slice's number to reorder, ⌘C ⌘V ⌘D ⌘X copy, paste, duplicate, cut it · double-click the waveform to add a cut, double-click a cut to remove it · scroll or = and − to zoom, F for the whole file · drag across the waveform, then Shift-L sets L and R · Space plays from the click, Shift-Space the loop from L · Save writes edits · Close when done</div>
+<div id="hint">Click the strip to hear a slice, the waveform to place the cursor · drag a line to move it · drag a slice's number to reorder, ⌘C ⌘V ⌘D ⌘X copy, paste, duplicate, cut it · double-click the waveform to add a cut, double-click a cut to remove it · scroll or = and − to zoom, F for the whole file · drag across the waveform, then Shift-L sets L and R · Space plays from the click, Shift-Space the loop from L, at the play tempo; M switches same pitch and pitch follows · Save writes edits · Close when done</div>
 <div id="status"><span id="status-readout">Loading…</span><span id="status-msg"></span></div>
 <div id="discard-confirm" hidden><div id="discard-box">
   <p>The slices have unsaved edits. Close and discard them?</p>
@@ -2705,7 +2930,7 @@
       exit_code: code,
       outcome: code === 0 ? "saved" : "closed without saving",
       manifest: launch.manifestPath,
-      manifest_read: { boundaries: launch.boundaries, slices: launch.slices, bpm: launch.bpm, measures: launch.measures },
+      manifest_read: { boundaries: launch.boundaries, slices: launch.slices, bpm: launch.bpm, decay_ms: launch.decayMs, measures: launch.measures },
       opening: pageReport ? pageReport.opening : null,
       events: pageReport ? pageReport.events : [],
       final: pageReport ? pageReport.final : null,
@@ -2737,6 +2962,7 @@
     slices: launch.slices,
     order: launch.order,
     bpm: launch.bpm,
+    decay: launch.decayMs,
     measures: launch.measures,
     tempoGrammar: TEMPO_GRAMMAR,
     title: path.basename(launch.manifestPath),
@@ -2744,7 +2970,7 @@
   }));
 
   ipcMain.handle("rcy-save", (_e, edit) => {
-    const r = saveManifest(edit && edit.boundaries, edit && edit.slices, edit && edit.bpm, edit && edit.order);
+    const r = saveManifest(edit && edit.boundaries, edit && edit.slices, edit && edit.bpm, edit && edit.order, edit && edit.decay);
     if (r.ok) {
       savedOnce = true;
       pageReport = edit.report;

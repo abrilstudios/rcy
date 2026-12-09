@@ -19,7 +19,7 @@ test("dist/rcy-sdk.js is what bin/build.cjs writes from src/", () => {
 });
 
 for (const [label, sdk] of [["src", source], ["dist", dist]] as const) {
-const { encodeExs, encodeMidi, encodeWav, exsDefect, fixed, manifestText, parseWav, sfzText, slicePoints, bufferFrames, shortestWithPoint, significant, tempoMicros, tempoWritable, tickAtFrame } = sdk;
+const { encodeExs, encodeMidi, encodeWav, exsDefect, fixed, manifestText, parseWav, sfzText, slicePoints, bufferFrames, decayGain, shortestWithPoint, significant, tempoMicros, tempoWritable, tickAtFrame } = sdk;
 const isWavFormatError = (e: unknown) => (e as Error).constructor.name === "WavFormatError";
 
 test(label + " " + "numbers: exact rounding and plain notation", () => {
@@ -103,6 +103,10 @@ test(label + " " + "a kit with a buffer", () => {
   assert.deepEqual(slicePoints(m, 1, 260), { fileStart: 56, fileEnd: 260, offset: 44, end: 194 });
   assert.equal(manifestText(m).split("\n")[7], '  "buffer_ms": 1,');
   assert.equal(manifestText({ ...m, bufferMs: 0 }), manifestText({ ...m, bufferMs: undefined }));
+  // decay: written after buffer_ms when above 0, absent at 0
+  assert.equal(manifestText({ ...m, decayMs: 80 }).split("\n")[8], '  "decay_ms": 80,');
+  assert.equal(manifestText({ ...m, decayMs: 0 }), manifestText(m));
+  assert.equal(JSON.parse(manifestText({ ...m, bufferMs: 0, decayMs: 5 })).decay_ms, 5);
   // order: source order adds no member; another order is written after slices; a bad one throws
   assert.equal(manifestText({ ...m, order: [1, 2] }), manifestText(m));
   assert.ok(manifestText({ ...m, order: [2, 1] }).endsWith('  ],\n  "order": [\n    2,\n    1\n  ]\n}\n'));
@@ -170,5 +174,17 @@ test(label + " exs: defects, first one wins", () => {
   assert.equal(exsDefect({ ...inst, samples: [{ ...sample, key: 128 }] }), "key 128 is not a MIDI note (0..127)");
   assert.equal(exsDefect({ ...inst, samples: [] }), "an instrument needs at least one sample");
   assert.throws(() => encodeExs({ ...inst, name: "b\u00e4r" }), RangeError);
+});
+
+test(label + " " + "decay gain", () => {
+  // off, and before the slice: unity
+  assert.equal(decayGain(500, 0, 4, 3), 1);
+  assert.equal(decayGain(-1, 10, 4, 3), 1);
+  // full level until the fade, then t^3 from 1 to 0 over the last 4 frames, then silence
+  assert.deepEqual([0, 5, 6, 7, 8, 9, 10, 99].map((k) => decayGain(k, 10, 4, 3)), [1, 1, 1, (1 - 1 / 3) ** 3, (1 - 2 / 3) ** 3, 0, 0, 0]);
+  // a fade longer than the decay is the whole decay; a one-frame fade is silent at once
+  assert.equal(decayGain(0, 3, 50, 1), 1);
+  assert.equal(decayGain(2, 3, 50, 1), 0);
+  assert.equal(decayGain(0, 1, 1, 3), 0);
 });
 }

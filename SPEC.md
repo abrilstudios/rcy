@@ -14,9 +14,9 @@ not reimplement it.
 
 This document is written against rcy-sdk 0.1.0, the file
 `rcy-sdk/dist/rcy-sdk.js` with SHA-256
-`09bd1d3fb303b8d6e1028956cab71af3b933e99867a673830d058250501d81cd`,
+`5303d8827becab3079ea4a654da75c5913c967347fc07eb8267c4e2f9d73398a`,
 described by `rcy-sdk/README.md` with SHA-256
-`a8e6ef80d5863c90719cd1b16dbecaa2a38c610232e3dcf2f11c3b917ac05dd5`.
+`cceab325943b69d55333ba07ba59bac4afc7f52b6d1bcc6be96a0ae83da5acad`.
 
 Each requirement carries an identifier (`R01`, `R02`, ...). A scenario under
 `features/` is tagged with the identifiers it checks, and `bin/check-coverage`
@@ -49,6 +49,10 @@ fails when an identifier has no scenario.
 | `DEFAULT_RESOLUTION` | 4 slices per measure | default | One slice per quarter note. |
 | `DEFAULT_BUFFER_MS` | 0 ms | default | A kit's files are exactly its slices unless the command line or the manifest states a buffer. |
 | `MAX_BUFFER_MS` | 1000 ms | parameter | The largest buffer accepted; longer than a drum hit's attack or tail needs. |
+| `DEFAULT_DECAY_MS` | 0 ms | default | Every slice sounds whole unless the command line or the manifest states a decay. |
+| `MAX_DECAY_MS` | 10000 ms | parameter | The largest decay accepted; longer than any slice of a break. |
+| `DECAY_FADE_MS` | 3 ms | default | A decayed slice fades to zero over this length: the window's tail fade (WINDOW.md `TAIL_FADE_MS`), so a kit sounds as it did in the window. |
+| `DECAY_FADE_POWER` | 3 | default | The decay fade's gain is t^3, the window's tail fade curve (WINDOW.md `TAIL_FADE_POWER`). |
 | `MIDI_DIVISION` | 960 ticks per quarter note | default | The value written by the implementation this specification was derived from; kept so existing MIDI files and new ones share a grid. |
 | `MIDI_VELOCITY` | 100 | default | Note-on velocity for every slice. |
 | `MANIFEST_VERSION` | `rcySdk.MANIFEST_VERSION` (1) | invariant | The schema the SDK writes and the only one the program reads. |
@@ -59,6 +63,7 @@ fails when an identifier has no scenario.
 rcy-export (--input WAV | --preset ID | --from-manifest FILE)
            [--out DIR] [--measures M] [--resolution R]
            [--sfz-dialect {files,offsets}] [--exs] [--buffer-ms N]
+           [--decay-ms N]
 ```
 
 Short forms: `-i`, `-p`, `-f`, `-o`, `-m`, `-r`.
@@ -208,11 +213,29 @@ the values `rcySdk.slicePoints` returns. The buffer changes the slice files,
 the `files` SFZ, the EXS zones and one manifest member. Boundaries, keys and
 the MIDI file are the same at every buffer.
 
+**R26. Decay.** A slice can sound for only its first part, so that a click,
+a following hit or a ride's wash at its end is not heard. `--decay-ms N` is a
+whole number of milliseconds from 0 to `MAX_DECAY_MS`; any other value is a
+command-line error (R01). The kit's decay is the command line's value;
+without one, the `decay_ms` of the manifest read by `--from-manifest`;
+without that, `DEFAULT_DECAY_MS`. With `D = rcySdk.bufferFrames(ms,
+SAMPLE_RATE)` and `F = max(1, rcySdk.bufferFrames(DECAY_FADE_MS,
+SAMPLE_RATE))`, every sample of the file of a slice starting at source frame
+`s`, at source frame `f`, is multiplied by `rcySdk.decayGain(f - s, D, F,
+DECAY_FADE_POWER)` and rounded to the nearest integer, halves toward positive
+infinity. So a slice longer than `D` frames sounds for `D` frames, the last
+`F` of them fading, and is silent from there to the end of its file; buffer
+frames before the slice are unchanged. A decay of 0 changes nothing. The
+files keep their length: the decay changes the slice files' samples and one
+manifest member, and the EXS zones, the SFZ files and the MIDI file are the
+same at every decay. The `offsets` SFZ addresses the source, so a sampler
+reading it hears no decay.
+
 **R12. Slice files.** One WAV per slice, named by the slice's file name. Each
 has the source's channel count, `SAMPLE_RATE`, `SAMPLE_WIDTH`, and exactly the
 frames R25 gives the file (with no buffer, the slice's frames), byte for byte
 as they are in the source. No fade, gain change
-or dither is applied. The file's bytes are `rcySdk.encodeWav` of those frames.
+or dither is applied, except the decay of R26. The file's bytes are `rcySdk.encodeWav` of those frames.
 
 **R13. `<stem>.sfz`, dialect `files`.** The file's text is
 `rcySdk.sfzText(kit, "files", N)`: one line per slice naming the slice's file and
@@ -249,7 +272,8 @@ is `rcySdk.manifestText` of the kit. The kit is the README's `Manifest`
 value: `source` by R17, `sampleRate` `SAMPLE_RATE`, `channels` the source's
 channel count, `bpm` the tempo, `measures` the measure count, `boundaries`,
 `bufferMs` the kit's buffer, and for each slice its `key`, `file` and `role`.
-The manifest has a `buffer_ms` member only when the buffer is above 0. R13 and R14 pass the same
+The manifest has a `buffer_ms` member only when the buffer is above 0, and
+`decayMs` the kit's decay (R26), a `decay_ms` member only when it is above 0. R13 and R14 pass the same
 value. The manifest records `MANIFEST_VERSION`.
 
 **R17. The `source` member.** It is the path of the source relative to the
@@ -305,7 +329,7 @@ own directory. `--measures` and `--resolution` are ignored. `--exs` applies as
 it does when cutting from audio. A relative
 `source` is resolved against the manifest's directory.
 
-**R21.** The rebuilt kit takes its buffer by R25, and `bpm`, `measures`, `region`, `boundaries` and
+**R21.** The rebuilt kit takes its buffer by R25, its decay by R26, and `bpm`, `measures`, `region`, `boundaries` and
 each slice's `key`, `file` and `role` from the manifest. Each slice's `start`
 and `end` are taken from `boundaries`; the values stored in the slice objects
 are ignored on read, may be absent, and are rewritten on write. A slice object
@@ -348,6 +372,7 @@ The literals `NaN`, `Infinity` and `-Infinity` make the file invalid JSON.
 | `channels` not 1 or 2 | `channels must be 1 or 2, got <value>` |
 | `bpm` <= 0 | `bpm must be a positive number, got <value>` |
 | `buffer_ms` present and not an integer from 0 to `MAX_BUFFER_MS` | `buffer_ms must be an integer from 0 to 1000, got <value>` |
+| `decay_ms` present and not an integer from 0 to `MAX_DECAY_MS` | `decay_ms must be an integer from 0 to 10000, got <value>` |
 | `measures` < 1 | `measures must be >= 1, got <value>` |
 | Region start < 0 | `region start must be >= 0, got <value>` |
 | Fewer than 2 boundaries | `boundaries must hold at least the region start and end` |

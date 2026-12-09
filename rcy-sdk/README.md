@@ -104,12 +104,14 @@ type Manifest = {
   boundaries: number[],    // frame positions, strictly increasing
   slices: { key: number, file: string, role: string }[],   // one per pair of neighbouring boundaries
   bufferMs?: number,       // source audio each slice file holds either side of its slice; absent means 0
+  decayMs?: number,        // how long each slice sounds from its start before it is silent; absent or 0 means whole
   order?: number[],        // slice numbers (1-based) in the order the slices play; a slice may repeat or be left out; absent or empty means source order
 }
 
 manifestText(manifest): string
 sfzText(manifest, "files" | "offsets", sourceFrames?): string
 bufferFrames(ms, sampleRate): number
+decayGain(k, decayFrames, fadeFrames, power): number
 slicePoints(manifest, i, sourceFrames): { fileStart, fileEnd, offset, end }
 ```
 
@@ -121,12 +123,19 @@ order. `region` is the first and last boundary. Each slice object carries
 `file` and `role`. `bpm` prints as the shortest digits that read back to the
 same double, with `.0` when integral. A `bufferMs` above 0 adds the member
 `buffer_ms` after `measures`; a kit without a buffer has no such member.
+A `decayMs` above 0 adds the member `decay_ms` after `buffer_ms` (or after
+`measures` when there is no buffer); a kit without a decay has no such member.
 An `order` that differs from `1, 2, ..., n` adds the member `order` after
 `slices`, one number per line; source order, given or absent, adds no member.
 An `order` entry that is not a slice number throws `RangeError`.
 Encode the text as UTF-8.
 
 `bufferFrames` is the whole number of frames nearest `ms` milliseconds.
+`decayGain` is the gain of the frame `k` frames after a slice's first frame
+when the slice sounds for `decayFrames` frames: 1 before the fade, then
+t^`power` over the last `min(fadeFrames, decayFrames)` frames (at least 1) with
+t falling from 1 to 0, and 0 from `decayFrames` on. Frames before the slice
+(`k < 0`) have gain 1, and a `decayFrames` of 0 gives 1 everywhere.
 `slicePoints` says where slice `i` (0-based) lies when its file holds the
 kit's buffer: the file holds source frames `fileStart` up to `fileEnd`, which
 is the slice widened by `bufferFrames(bufferMs, sampleRate)` either side and
