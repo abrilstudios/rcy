@@ -378,6 +378,10 @@
     let tempoSession = null; // the history position of the latest edit while it is a tempo change
     let history = []; // snapshots; history[0] is the manifest as read
     let hpos = 0;
+    let savedSnapshot = null; // history entry matching the last saved (or initial) file
+    let hasSaved = false;
+    let saveCount = 0;
+    const isDirty = () => history[hpos] !== savedSnapshot;
     let selected = null;
     let viewStart = 0;
     let viewEnd = 0;
@@ -421,7 +425,9 @@
         candidate: candidate ? candidate.slice() : null,
         playing: voice !== null,
         bpm,
-        dirty: hpos !== 0,
+        dirty: isDirty(),
+        saved: hasSaved,
+        saves: saveCount,
       };
     };
 
@@ -704,6 +710,28 @@
     function sourceOrder() {
       if (!reordered()) return;
       setOrder(identity(toSource().s.length), "Source order", null, null);
+    }
+    function canClip() {
+      if (!ready || order.length === 0) return false;
+      if (loopA > 0 || loopE < order.length) return true;
+      const src = toSource();
+      const o = order.slice(loopA, loopE);
+      const lo = Math.min(...o), hi = Math.max(...o);
+      return lo > 0 || hi < src.s.length - 1;
+    }
+    // W27: trim the sliced region to what lies between L and R, renumber slices
+    // from 1, and fit the view to the clipped region.
+    function clipToLoop() {
+      if (!canClip()) return;
+      const looping = voice !== null && voice.loop;
+      const k = kept();
+      slot = null;
+      clip = null;
+      editCursor = null;
+      commit(k.b, k.s, null, k.o, [0, k.o.length]);
+      setView(boundaries[0], boundaries[boundaries.length - 1] - boundaries[0]);
+      if (looping) playLoop(); else stopAudio();
+      message(`Clipped to ${k.s.length} slice${k.s.length === 1 ? "" : "s"} (${fmtTime(boundaries[0])} to ${fmtTime(boundaries[boundaries.length - 1])})`);
     }
     // W25: copy, paste, duplicate and cut act on the selected slot.
     function insertAfter(v, at, what) {
@@ -1481,9 +1509,9 @@
       events.push(e);
       return e;
     }
-    function runReport() {
+    function runReport(dirtyOverride) {
       const k = kept();
-      return { opening, events, final: { boundaries: k.b, slices: k.s, order: k.o.map((v) => v + 1), bpm, dirty: hpos !== 0 } };
+      return { opening, events, final: { boundaries: k.b, slices: k.s, order: k.o.map((v) => v + 1), bpm, dirty: dirtyOverride === undefined ? isDirty() : dirtyOverride } };
     }
     let expectSlices = null;
     let painted = false; // the first frame after load has been presented
@@ -1618,9 +1646,10 @@
     function updateButtons() {
       $("add-cut").disabled = !canAddAtCursor();
       $("delete-cut").disabled = !(selected !== null && selected > 0 && selected < boundaries.length - 1);
+      $("clip").disabled = !canClip();
       $("source-order").disabled = !reordered();
-      $("save").classList.toggle("dirty", hpos !== 0);
-      $("unsaved").hidden = hpos === 0;
+      $("save").classList.toggle("dirty", isDirty());
+      $("unsaved").hidden = !isDirty();
       if (expectSlices !== null) {
         const slices = kept().s;
         const ok = slices.length === expectSlices;
@@ -1803,7 +1832,11 @@
       } else if (lower === "l" && e.shiftKey) {
         loopFromCandidate();
       } else if (lower === "f") {
-        setView(0, N);
+        const L = boundaries[0], R = boundaries[boundaries.length - 1];
+        const clipped = L > 0 || R < N;
+        const atRegion = Math.abs(viewStart - L) < 1 && Math.abs(viewEnd - R) < 1;
+        if (clipped && !atRegion) setView(L, R - L);
+        else setView(0, N);
       } else if (lower === "z") {
         fitSliceUnderPointer();
       } else if (key.length === 1 && K.AUDITION_KEYS.indexOf(lower) >= 0) {
@@ -1840,20 +1873,28 @@
       message("Saving…");
       let r;
       try {
-        r = await ipcRenderer.invoke("rcy-save", { boundaries: k.b, slices: k.s, order: k.o, bpm, report: runReport() });
+        r = await ipcRenderer.invoke("rcy-save", { boundaries: k.b, slices: k.s, order: k.o, bpm, report: runReport(false) });
       } catch (err) {
         r = { ok: false, error: String(err && err.message ? err.message : err) };
       }
+      saving = false;
       if (!r || !r.ok) {
         message(`Not saved: ${r ? r.error : "no answer"}`, true);
-        saving = false;
+        return;
       }
+      hasSaved = true;
+      saveCount++;
+      savedSnapshot = history[hpos];
+      tempoSession = null;
+      transientSession = null;
+      updateButtons();
+      message("Saved");
     }
 
     function dialogOpen() { return !dialog.hidden; }
 
     function requestClose() {
-      if (hpos === 0) { ipcRenderer.send("rcy-exit", 3, runReport()); return; }
+      if (!isDirty()) { ipcRenderer.send("rcy-exit", hasSaved ? 0 : 3, runReport()); return; }
       dialog.hidden = false;
     }
 
@@ -2447,6 +2488,7 @@
     overCanvas.addEventListener("dblclick", onDoubleClick);
     $("add-cut").addEventListener("click", () => { $("add-cut").blur(); if (ready && canAddAtCursor()) addCut(editCursor); });
     $("delete-cut").addEventListener("click", () => { $("delete-cut").blur(); if (ready && selected !== null) removeCut(selected); });
+    $("clip").addEventListener("click", () => { $("clip").blur(); if (ready && canClip()) clipToLoop(); });
     // A press on a button first ends typing in the tempo control; if that
     // text was refused, the button does not act.
     window.addEventListener("mousedown", () => { tempoRefused = false; }, true);
@@ -2473,7 +2515,7 @@
     fldTempo.addEventListener("change", onTempo);
     // A press on the waveform ends typing in the tempo control.
     overCanvas.addEventListener("mousedown", () => { if (document.activeElement === fldTempo) { onTempo(); fldTempo.blur(); } }, true);
-    $("discard-yes").addEventListener("click", () => ipcRenderer.send("rcy-exit", 3, runReport()));
+    $("discard-yes").addEventListener("click", () => ipcRenderer.send("rcy-exit", hasSaved ? 0 : 3, runReport()));
     $("discard-no").addEventListener("click", () => { dialog.hidden = true; $("discard-no").blur(); });
     ipcRenderer.on("rcy-close-request", () => requestClose());
 
@@ -2500,6 +2542,7 @@
       applySnapshot({ b: init.boundaries, s: init.slices, bpm: init.bpm, o: init.order });
       history = [snapshot()];
       hpos = 0;
+      savedSnapshot = history[0];
       viewStart = 0;
       viewEnd = N;
       $("file-name").textContent = init.title;
@@ -2617,18 +2660,19 @@
   <div class="group">
     <button id="add-cut" type="button" tabindex="-1" disabled title="Adds a cut where you last clicked the waveform">Add cut</button>
     <button id="delete-cut" type="button" tabindex="-1" disabled title="Removes the selected cut">Delete cut</button>
+    <button id="clip" type="button" tabindex="-1" disabled title="Recuts the active region to only what lies between L and R and zooms to fit">Clip</button>
     <button id="source-order" type="button" tabindex="-1" disabled title="Puts reordered slices back in the order they have in the source">Source order</button>
   </div>
   <div id="file"><div id="file-name"></div><div id="file-info"></div></div>
   <div class="group end">
     <span id="unsaved" hidden>unsaved edits</span>
-    <button id="close" type="button" tabindex="-1">Close without saving ⌘W</button>
+    <button id="close" type="button" tabindex="-1">Close ⌘W</button>
     <button id="save" type="button" tabindex="-1">Save ⌘S</button>
   </div>
 </div>
 <div id="task" hidden><span id="task-text"></span><span id="expect"></span></div>
 <div id="area"><canvas id="wave"></canvas><canvas id="over"></canvas></div>
-<div id="hint">Click the strip to hear a slice, the waveform to place the cursor · drag a line to move it · drag a slice's number to reorder, ⌘C ⌘V ⌘D ⌘X copy, paste, duplicate, cut it · double-click the waveform to add a cut, double-click a cut to remove it · scroll or = and − to zoom, F for the whole file · drag across the waveform, then Shift-L sets L and R · Space plays from the click, Shift-Space the loop from L · Save when done</div>
+<div id="hint">Click the strip to hear a slice, the waveform to place the cursor · drag a line to move it · drag a slice's number to reorder, ⌘C ⌘V ⌘D ⌘X copy, paste, duplicate, cut it · double-click the waveform to add a cut, double-click a cut to remove it · scroll or = and − to zoom, F for the whole file · drag across the waveform, then Shift-L sets L and R · Space plays from the click, Shift-Space the loop from L · Save writes edits · Close when done</div>
 <div id="status"><span id="status-readout">Loading…</span><span id="status-msg"></span></div>
 <div id="discard-confirm" hidden><div id="discard-box">
   <p>The slices have unsaved edits. Close and discard them?</p>
@@ -2647,11 +2691,10 @@
   let exiting = false;
 
   // W20: every run leaves a record of what was asked, what the person did and
-  // what came out, whichever way the window ends.
+  // what came out, written on each Save and whenever the window ends.
   let pageReport = null;
-  function exitWith(code) {
-    if (exiting) return;
-    exiting = true;
+  let savedOnce = false;
+  function writeRecord(code) {
     const ended = new Date();
     const record = {
       rcy_window_run: 1,
@@ -2667,8 +2710,13 @@
       events: pageReport ? pageReport.events : [],
       final: pageReport ? pageReport.final : null,
     };
+    fs.writeFileSync(recordPath, JSON.stringify(record, null, 2) + "\n");
+  }
+  function exitWith(code) {
+    if (exiting) return;
+    exiting = true;
     try {
-      fs.writeFileSync(recordPath, JSON.stringify(record, null, 2) + "\n");
+      writeRecord(code);
     } catch (err) {
       process.stderr.write(`rcy-window: run record not written: ${err.message}\n`);
       app.exit(1);
@@ -2697,23 +2745,34 @@
 
   ipcMain.handle("rcy-save", (_e, edit) => {
     const r = saveManifest(edit && edit.boundaries, edit && edit.slices, edit && edit.bpm, edit && edit.order);
-    if (r.ok) { pageReport = edit.report; setImmediate(() => exitWith(0)); }
+    if (r.ok) {
+      savedOnce = true;
+      pageReport = edit.report;
+      try {
+        writeRecord(0);
+      } catch (err) {
+        return { ok: false, error: `run record not written: ${err.message}` };
+      }
+    }
     return r;
   });
 
   // The page asks before it accepts a typed tempo: the range is the SDK's.
   ipcMain.on("rcy-tempo-writable", (e, v) => { e.returnValue = typeof v === "number" && Number.isFinite(v) && rcySdk.tempoWritable(v); });
 
-  ipcMain.on("rcy-exit", (_e, code, report) => { pageReport = report || null; exitWith(code === 0 ? 0 : 3); });
+  ipcMain.on("rcy-exit", (_e, code, report) => {
+    if (report) pageReport = report;
+    exitWith(savedOnce || code === 0 ? 0 : 3);
+  });
 
-  app.on("window-all-closed", () => exitWith(3));
+  app.on("window-all-closed", () => exitWith(savedOnce ? 0 : 3));
   // SPEC-GAP: quitting the app (Dock menu, logout) is treated as Close (W05):
   // it is held and the page decides, asking first if there are unsaved edits.
   app.on("before-quit", (e) => {
     if (exiting) return;
     e.preventDefault();
     if (win && !win.isDestroyed()) win.webContents.send("rcy-close-request");
-    else exitWith(3);
+    else exitWith(savedOnce ? 0 : 3);
   });
 
   app.whenReady().then(() => {
