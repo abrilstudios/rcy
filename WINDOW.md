@@ -195,7 +195,8 @@ moved. Nothing turns this off. Every slice keeps its `key`, `file` and
 are not moved or removed by any edit.
 
 **W09. Add.** Adding a cut at frame `f` strictly between two neighbouring
-boundaries splits that slice. The left part keeps the slice's `key`, `file`
+boundaries splits that slice. The cut goes on the zero crossing (W08) nearest
+`f` strictly inside the slice, or at `f` when the slice has none. The left part keeps the slice's `key`, `file`
 and `role`; the right part has the next key and the empty role; every later
 slice's key rises by one. If the names were default before the edit, all
 files are renamed by position (W07); otherwise the new slice's file is the

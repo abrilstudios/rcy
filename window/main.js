@@ -965,7 +965,9 @@
       const b = src.b;
       const at = k - 1;
       const j = order[at];
-      f = b[j] + (f - shown[at]);
+      // W09: on the zero crossing nearest it, inside the slice
+      f = snapCrossing(b[j] + (f - shown[at]), 0, b[j] + 1, b[j + 1] - 1);
+      if (f === b[j] || f === b[j + 1]) { message(`Frame ${f} already is a boundary`); return; }
       k = j + 1;
       const m = orderAfterSplit(order, j);
       if (m.o.length > ORDER_MAX_SLOTS) { message(`No cut added: the order would hold more than ${ORDER_MAX_SLOTS} slices`, true); return; }

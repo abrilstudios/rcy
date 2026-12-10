@@ -153,7 +153,8 @@ const scenarios = {
     await w.page.keyboard.down("Alt"); await w.page.mouse.click(x, midY(s)); await w.page.keyboard.up("Alt");
     const t = await w.state();
     assert.equal(t.boundaries.length, 18);
-    near(t.boundaries[3], frameAt(s, x), (s.viewEnd - s.viewStart) / s.plot.width + 1, "added cut");
+    near(t.boundaries[3], frameAt(s, x), 2 * (s.viewEnd - s.viewStart) / s.plot.width + 1, "added cut");
+    assert.ok(crossing(t.boundaries[3]), "an added cut lands on a zero crossing");
     await w.page.keyboard.press("Meta+s");
     await waitSaved(w);
     await leave(w.page.keyboard.press("Meta+w"));
