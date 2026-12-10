@@ -634,12 +634,35 @@
       lastEdit = logEvent("edit", rec);
       changed();
     }
-    // W08: source cut c moves by delta frames, limited by its neighbours in the source.
-    // The order and the loop are kept. Returns false when nothing changed.
-    function moveSourceCut(c, delta, sel) {
+    // W08: whether source frame f is a zero crossing: the channels' sum changes sign,
+    // or touches zero, between frames f - 1 and f.
+    function isCrossing(f) {
+      if (f <= 0 || f >= srcN) return true;
+      let a = 0, b = 0;
+      for (let c = 0; c < nch; c++) { a += srcF32[c][f - 1]; b += srcF32[c][f]; }
+      return (a <= 0 && b >= 0) || (a >= 0 && b <= 0);
+    }
+    // W08: the zero crossing in [lo, hi] for a cut moved to source frame f: the nearest
+    // when dir is 0, else the first at or past f in direction dir; f when there is none.
+    function snapCrossing(f, dir, lo, hi) {
+      if (dir !== 0) {
+        for (let g = f; g >= lo && g <= hi; g += dir) if (isCrossing(g)) return g;
+        return f;
+      }
+      for (let d = 0; f - d >= lo || f + d <= hi; d++) {
+        if (f - d >= lo && isCrossing(f - d)) return f - d;
+        if (f + d <= hi && isCrossing(f + d)) return f + d;
+      }
+      return f;
+    }
+    // W08: source cut c moves by delta frames, limited by its neighbours in the source, to
+    // the zero crossing snapCrossing gives (dir as there). The order and the loop are kept.
+    // Returns false when nothing changed.
+    function moveSourceCut(c, delta, sel, dir) {
       const src = toSource(), n = src.b.length - 1;
       if (c <= 0 || c >= n) { message(REGION_END); return false; }
-      const f = Math.min(Math.max(src.b[c] + delta, src.b[c - 1] + 1), src.b[c + 1] - 1);
+      const lo = src.b[c - 1] + 1, hi = src.b[c + 1] - 1;
+      const f = snapCrossing(Math.min(Math.max(src.b[c] + delta, lo), hi), dir || 0, lo, hi);
       if (f === src.b[c]) return false;
       const nb = src.b.slice();
       nb[c] = f;
@@ -927,7 +950,7 @@
 
     // W08: a move changes that cut only; slices keep key, file and role.
     function moveBy(i, delta) {
-      moveSourceCut(sourceCut(i), delta, i);
+      moveSourceCut(sourceCut(i), delta, i, Math.sign(delta));
     }
 
     // W09
@@ -1856,7 +1879,7 @@
         const c = sourceCut(pick), src = toSource(), n = src.b.length - 1;
         selected = pick;
         if (c <= 0 || c >= n) { message(REGION_END); changed(); return; }
-        drag = { kind: "boundary", index: pick, origin: boundaries[pick], x0: x, src: c, delta: 0, moved: false,
+        drag = { kind: "boundary", index: pick, origin: boundaries[pick], x0: x, src: c, at: src.b[c], delta: 0, moved: false,
                  lo: src.b[c - 1] + 1 - src.b[c], hi: src.b[c + 1] - 1 - src.b[c] };
         changed();
         return;
@@ -1914,7 +1937,9 @@
       if (drag && drag.kind === "boundary") {
         if (e.clientX !== drag.x0) drag.moved = true;
         if (drag.moved) {
-          drag.delta = Math.min(Math.max(pointerFrame(e.clientX) - drag.origin, drag.lo), drag.hi);
+          const want = Math.min(Math.max(pointerFrame(e.clientX) - drag.origin, drag.lo), drag.hi);
+          // W08: the line shows where the cut lands, on the nearest zero crossing
+          drag.delta = snapCrossing(drag.at + want, 0, drag.at + drag.lo, drag.at + drag.hi) - drag.at;
           boundaries[drag.index] = drag.origin + drag.delta;
         }
       } else if (drag && drag.kind === "loop") {
@@ -1947,7 +1972,8 @@
       if (d.kind === "boundary") {
         const i = d.index;
         boundaries[i] = d.origin;
-        if (!moveSourceCut(d.src, d.delta, i)) changed();
+        // a click on a line selects it; only a drag moves it
+        if (!d.moved || !moveSourceCut(d.src, d.delta, i)) changed();
       } else if (d.kind === "loop") {
         const to = [loopA, loopE];
         loopA = d.from[0]; loopE = d.from[1];

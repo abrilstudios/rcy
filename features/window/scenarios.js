@@ -71,6 +71,19 @@ const leave = (action) => action.catch(() => {});
 const waitSaved = (w, n = 1) => w.page.waitForFunction((k) => rcyWindowState().saves >= k, n, { timeout: EXIT_TIMEOUT_MS });
 const midY = (s) => s.plot.y + s.plot.height / 2;
 const read = (f) => JSON.parse(fs.readFileSync(f, "utf8"));
+// Whether frame f of the source is a zero crossing (W08): the channels' sum changes sign or touches 0.
+const crossing = (() => {
+  const b = fs.readFileSync(AMEN);
+  let o = 12, ch = 2, data = -1;
+  while (o + 8 <= b.length) {
+    const id = b.toString("ascii", o, o + 4), size = b.readUInt32LE(o + 4);
+    if (id === "fmt ") ch = b.readUInt16LE(o + 10);
+    if (id === "data") { data = o + 8; break; }
+    o += 8 + size + (size & 1);
+  }
+  const sum = (f) => { let v = 0; for (let c = 0; c < ch; c++) v += b.readInt16LE(data + (f * ch + c) * 2); return v; };
+  return (f) => { const a = sum(f - 1), z = sum(f); return (a <= 0 && z >= 0) || (a >= 0 && z <= 0); };
+})();
 // The first channel of the source WAV at frame f, as a 16-bit sample.
 const readWavFrames = () => {
   const b = fs.readFileSync(AMEN);
@@ -117,7 +130,8 @@ const scenarios = {
     await w.page.mouse.move(x0, midY(s)); await w.page.mouse.down();
     await w.page.mouse.move(x0 + DRAG_PIXELS / 2, midY(s)); await w.page.mouse.move(x1, midY(s)); await w.page.mouse.up();
     const t = await w.state();
-    near(t.boundaries[2], frameAt(s, x1), (s.viewEnd - s.viewStart) / s.plot.width + 1, "dragged boundary");
+    near(t.boundaries[2], frameAt(s, x1), 2 * (s.viewEnd - s.viewStart) / s.plot.width + 1, "dragged boundary");
+    assert.ok(crossing(t.boundaries[2]), "a dragged cut lands on a zero crossing");
     assert.equal(t.selected, 2); assert.equal(t.dirty, true);
     await w.page.keyboard.press("Meta+s");
     await waitSaved(w);
@@ -213,10 +227,13 @@ const scenarios = {
     t = await w.state();
     near(t.viewEnd - t.viewStart, 32, 1e-6, "narrowest span");
     near(frameAt(t, x), anchor, 1, "anchor at narrowest view");
+    // an arrow moves the cut at least a frame, on to the next zero crossing that way (W08)
+    const nextCrossing = (f, dir) => { while (!crossing(f)) f += dir; return f; };
+    const b0 = s.boundaries[5], right = nextCrossing(b0 + 1, 1);
     await w.page.keyboard.press("ArrowRight");
-    assert.equal((await w.state()).boundaries[5], s.boundaries[5] + 1);
-    await w.page.keyboard.press("ArrowLeft"); await w.page.keyboard.press("ArrowLeft");
-    assert.equal((await w.state()).boundaries[5], s.boundaries[5] - 1);
+    assert.equal((await w.state()).boundaries[5], right);
+    await w.page.keyboard.press("ArrowLeft");
+    assert.equal((await w.state()).boundaries[5], nextCrossing(right - 1, -1));
     await w.page.keyboard.press("f");
     t = await w.state();
     assert.equal(t.viewStart, 0); assert.equal(t.viewEnd, 307411);

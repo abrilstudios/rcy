@@ -182,7 +182,13 @@ window is open; at Save the locators decide which slices are written (W26).
 `k` as three decimal digits followed by `.wav`, for every slice.
 
 **W08. Move a cut.** Moving a cut changes that boundary only. A cut stays at
-least one frame from each neighbour. Every slice keeps its `key`, `file` and
+least one frame from each neighbour. A moved cut lands on a zero crossing of
+the source, a frame `f` where the sum of the channels at `f - 1` and at `f`
+differ in sign or either is 0: a drag puts it on the crossing nearest the
+pointer (the line shows that place while it moves), and an arrow key on the
+first crossing at or past the frames the key moves it, in the key's direction.
+When there is no crossing between the neighbours the cut goes where it was
+moved. Nothing turns this off. Every slice keeps its `key`, `file` and
 `role`.
 
 **W08a. The ends of the sliced region stay.** The first and last boundary
@@ -502,7 +508,7 @@ integer, then limited by W08 or W09.
 | Press within `PICK_PIXELS` of a boundary's line, anywhere in the plot's height, and drag | Moves that cut (W08, W25); it follows the pointer. The boundary becomes the selected one. A press on an end of the sliced region selects it and moves nothing (W08a). |
 | Press on a locator's flag in the strip above the plots (`FLAG_PIXELS`) and drag | Moves that locator to the slice edge nearest the pointer (W26). The flag wins over a cut's line and over a slice's handle under it; where the two flags overlap, the nearer locator's line wins. |
 | Press and release on a boundary without moving | Selects it. |
-| Left or Right with a boundary selected | Moves it one frame. With Shift, the number of frames one pixel covers, at least one. |
+| Left or Right with a boundary selected | Moves it one frame, then on to the next zero crossing that way (W08). With Shift, the number of frames one pixel covers, at least one, then on to the next crossing. |
 | Double-click, or Option-click (Alt-click), in the plot, not on a boundary | Adds a cut at that frame (W09) and selects it. Audio the first click of a double-click started is stopped. |
 | Double-click or Option-click on a cut, or Delete or Backspace with a cut selected | Removes it (W10). |
 | Press on a slice in the strip above the plots (its handle and number), not on a boundary, and drag more than `PICK_PIXELS` | Reorders (W25): a line shows where the slice would drop, and the release moves it there. A press released without that travel is a click in the plot. |
