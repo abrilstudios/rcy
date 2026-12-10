@@ -50,10 +50,13 @@ const burstsWav = path.join(scratch, "bursts-src.wav"); writeBursts(burstsWav);
 const burstsManifest = exportKit(path.join(scratch, "bursts"), ["--input", burstsWav, "--measures", "1", "--resolution", "1"]);
 
 let runs = 0;
+// Only the windows a scenario launched are ended after it, never a window a person has open.
+const launched = [];
 async function open(manifest, out, extra) {
   const record = path.join(scratch, "run-" + (runs++) + ".json");
   const args = [ARTIFACT, "--manifest", manifest, "--record", record].concat(out ? ["--out", out] : [], extra || []);
   const app = await _electron.launch({ executablePath: ELECTRON, args });
+  launched.push(app.process().pid);
   const exit = new Promise((resolve) => app.process().on("exit", (code) => resolve(code)));
   const page = await app.firstWindow();
   await page.waitForFunction(() => typeof rcyWindowState === "function" && rcyWindowState().ready, null, { timeout: READY_TIMEOUT_MS });
@@ -879,7 +882,7 @@ const scenarios = {
     const started = Date.now();
     try { await run(); console.log(JSON.stringify({ scenario: name, pass: true, ms: Date.now() - started })); }
     catch (e) { failed++; console.log(JSON.stringify({ scenario: name, pass: false, ms: Date.now() - started, why: String(e.message || e).slice(0, 400) })); }
-    spawnSync("pkill", ["-f", ARTIFACT]);
+    for (const pid of launched.splice(0)) { try { process.kill(pid, "SIGKILL"); } catch (e) { /* already gone */ } }
   }
   console.log(JSON.stringify({ failed, scratch }));
   process.exit(failed ? 1 : 0);
