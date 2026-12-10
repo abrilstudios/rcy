@@ -520,7 +520,7 @@ These are HTML elements with these ids, visible in the window:
 | `resolution` | `select` | Option values `1`, `2`, `4`, `8`, `16`, `32` (slices per measure); initial `DEFAULT_RESOLUTION` |
 | `sensitivity` | `input type="range"` | `min` 0, `max` 99, step 1; initial `DEFAULT_SENSITIVITY` |
 | `bpm` | `input type="number"` | The tempo in beats per minute (W24); typed, or stepped with the element's own arrows |
-| `decay` | `input type="number"` | The decay in milliseconds (W29) |
+| `decay` | `input type="number"` | The decay in milliseconds (W29); its arrows step 5 ms |
 | `play-mode` | `select` | Option values `time` (labelled "same pitch") and `pitch` (labelled "pitch follows") (W30); initial `time` |
 | `status` | any | The status line (W16) |
 | `add-cut` | button | Adds a cut at the cursor (W09) and selects it. Disabled while there is no cursor or a cut can't be added there. |

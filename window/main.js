@@ -2899,7 +2899,7 @@
     <input id="bpm" type="number" step="any" min="0" tabindex="-1" title="The kit's tempo: what you hear and what its MIDI file plays at. Below the break's own tempo is slower, above is faster; M switches same pitch and pitch follows">
     <label for="bpm">bpm</label>
     <label for="decay">decay</label>
-    <input id="decay" type="number" step="1" min="0" max="10000" tabindex="-1" title="Each slice sounds this many milliseconds, then fades out; 0 plays it whole. Saved with the kit and printed into its slices">
+    <input id="decay" type="number" step="5" min="0" max="10000" tabindex="-1" title="Each slice sounds this many milliseconds, then fades out; 0 plays it whole. Saved with the kit and printed into its slices">
     <label for="decay">ms</label>
   </div>
   <div class="group">
