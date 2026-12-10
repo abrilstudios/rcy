@@ -22,11 +22,12 @@ export interface Manifest {
    */
   bufferMs?: number;
   /**
-   * Milliseconds each slice sounds from its start before it is silent, with
-   * a fade to zero over its last frames (see `decayGain`). Absent or 0 means
-   * every slice sounds whole.
+   * Milliseconds of decay applied to every slice (see `decayGain`); its
+   * meaning depends on `decayMode`. Absent or 0 means every slice sounds whole.
    */
   decayMs?: number;
+  /** How `decayMs` shapes each slice; absent means "recycle". */
+  decayMode?: DecayMode;
   /**
    * The slices in the order they play: slice numbers (1-based). A slice may
    * appear more than once or not at all. Absent or empty means source order,
@@ -35,27 +36,36 @@ export interface Manifest {
   order?: number[];
 }
 
+/**
+ * "recycle": from a slice's first frame its level falls to silence at the
+ * decay (ReCycle's Envelope Decay). "tinnitus": the last decay frames of a
+ * slice fade to zero at its end; the rest is untouched.
+ */
+export type DecayMode = "recycle" | "tinnitus";
+
 /** The whole number of frames nearest `ms` milliseconds at `sampleRate`. */
 export function bufferFrames(ms: number, sampleRate: number): number {
   return Math.round(ms * sampleRate / 1000);
 }
 
 /**
- * The gain of the frame `k` frames after a slice's first frame when the slice
- * sounds for `decayFrames` frames, ending with a fade to zero over its last
- * `fadeFrames` frames (at least 1). The fade gain is t^`power`, t falling from
- * 1 at the fade's first frame to 0 at its last. Frames at or after
- * `decayFrames` have gain 0; frames before the slice (k < 0) have gain 1.
- * A `decayFrames` of 0 means no decay: every gain is 1.
+ * The gain of the frame `k` frames after the first frame of a slice
+ * `sliceFrames` long, under a decay of `decayFrames` frames.
+ * "recycle": (1 - k/decayFrames)^2, falling from 1 at the slice's first frame
+ * to 0 at `decayFrames`, and 0 from there on.
+ * "tinnitus": 1 until the last min(decayFrames, sliceFrames) frames of the
+ * slice, then (r/f)^3 where r is the frames left to the slice's end and f that
+ * fade length; 0 from the slice's end on.
+ * Frames before the slice (k < 0) have gain 1, and a `decayFrames` of 0 gives
+ * 1 everywhere.
  */
-export function decayGain(k: number, decayFrames: number, fadeFrames: number, power: number): number {
+export function decayGain(k: number, sliceFrames: number, decayFrames: number, mode: DecayMode): number {
   if (decayFrames <= 0 || k < 0) return 1;
-  if (k >= decayFrames) return 0;
-  const f = Math.max(1, Math.min(fadeFrames, decayFrames));
-  const i = k - (decayFrames - f);
-  if (i < 0) return 1;
-  const t = f === 1 ? 0 : 1 - i / (f - 1);
-  return Math.pow(t, power);
+  if (mode === "recycle") return k >= decayFrames ? 0 : Math.pow(1 - k / decayFrames, 2);
+  if (k >= sliceFrames) return 0;
+  const f = Math.min(decayFrames, sliceFrames);
+  const r = sliceFrames - k;
+  return r >= f ? 1 : Math.pow(r / f, 3);
 }
 
 /**
@@ -102,7 +112,7 @@ export function manifestText(m: Manifest): string {
     `  "bpm": ${shortestWithPoint(m.bpm)},`,
     `  "measures": ${m.measures},`,
     ...((m.bufferMs ?? 0) > 0 ? [`  "buffer_ms": ${m.bufferMs},`] : []),
-    ...((m.decayMs ?? 0) > 0 ? [`  "decay_ms": ${m.decayMs},`] : []),
+    ...((m.decayMs ?? 0) > 0 ? [`  "decay_mode": ${jsonString(m.decayMode ?? "recycle")},`, `  "decay_ms": ${m.decayMs},`] : []),
     '  "region": {',
     `    "start": ${b[0]},`,
     `    "end": ${b[b.length - 1]}`,

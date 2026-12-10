@@ -103,8 +103,11 @@ test(label + " " + "a kit with a buffer", () => {
   assert.deepEqual(slicePoints(m, 1, 260), { fileStart: 56, fileEnd: 260, offset: 44, end: 194 });
   assert.equal(manifestText(m).split("\n")[7], '  "buffer_ms": 1,');
   assert.equal(manifestText({ ...m, bufferMs: 0 }), manifestText({ ...m, bufferMs: undefined }));
-  // decay: written after buffer_ms when above 0, absent at 0
-  assert.equal(manifestText({ ...m, decayMs: 80 }).split("\n")[8], '  "decay_ms": 80,');
+  // decay: mode then ms, written after buffer_ms when above 0, absent at 0; the mode defaults to recycle
+  assert.equal(manifestText({ ...m, decayMs: 80 }).split("\n")[8], '  "decay_mode": "recycle",');
+  assert.equal(manifestText({ ...m, decayMs: 80 }).split("\n")[9], '  "decay_ms": 80,');
+  assert.equal(manifestText({ ...m, decayMs: 80, decayMode: "tinnitus" }).split("\n")[8], '  "decay_mode": "tinnitus",');
+  assert.equal(manifestText({ ...m, decayMs: 0, decayMode: "tinnitus" }), manifestText(m));
   assert.equal(manifestText({ ...m, decayMs: 0 }), manifestText(m));
   assert.equal(JSON.parse(manifestText({ ...m, bufferMs: 0, decayMs: 5 })).decay_ms, 5);
   // order: source order adds no member; another order is written after slices; a bad one throws
@@ -177,14 +180,17 @@ test(label + " exs: defects, first one wins", () => {
 });
 
 test(label + " " + "decay gain", () => {
-  // off, and before the slice: unity
-  assert.equal(decayGain(500, 0, 4, 3), 1);
-  assert.equal(decayGain(-1, 10, 4, 3), 1);
-  // full level until the fade, then t^3 from 1 to 0 over the last 4 frames, then silence
-  assert.deepEqual([0, 5, 6, 7, 8, 9, 10, 99].map((k) => decayGain(k, 10, 4, 3)), [1, 1, 1, (1 - 1 / 3) ** 3, (1 - 2 / 3) ** 3, 0, 0, 0]);
-  // a fade longer than the decay is the whole decay; a one-frame fade is silent at once
-  assert.equal(decayGain(0, 3, 50, 1), 1);
-  assert.equal(decayGain(2, 3, 50, 1), 0);
-  assert.equal(decayGain(0, 1, 1, 3), 0);
+  // off, and before the slice: unity, in both modes
+  for (const mode of ["recycle", "tinnitus"] as const) {
+    assert.equal(decayGain(500, 1000, 0, mode), 1);
+    assert.equal(decayGain(-1, 1000, 10, mode), 1);
+  }
+  // recycle: (1 - k/D)^2 from the slice's first frame, silent from D on, whatever the slice length
+  assert.deepEqual([0, 5, 10, 99].map((k) => decayGain(k, 1000, 10, "recycle")), [1, 0.25, 0, 0]);
+  assert.equal(decayGain(5, 3, 10, "recycle"), 0.25);
+  // tinnitus: whole until the last D frames, then (r/D)^3 to 0 at the slice's end, silent after
+  assert.deepEqual([0, 89, 90, 95, 99, 100, 120].map((k) => decayGain(k, 100, 10, "tinnitus")), [1, 1, 1, 0.125, (1 / 10) ** 3, 0, 0]);
+  // a slice shorter than D fades over its whole length
+  assert.deepEqual([0, 2].map((k) => decayGain(k, 4, 10, "tinnitus")), [1, 0.125]);
 });
 }

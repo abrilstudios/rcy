@@ -246,11 +246,12 @@ const MANIFEST_VERSION = 1;
      
                     
      
-                                                                            
-                                                                             
-                              
+                                                                        
+                                                                                
      
                    
+                                                                 
+                        
      
                                                                             
                                                                              
@@ -259,27 +260,36 @@ const MANIFEST_VERSION = 1;
                    
  
 
+/**
+ * "recycle": from a slice's first frame its level falls to silence at the
+ * decay (ReCycle's Envelope Decay). "tinnitus": the last decay frames of a
+ * slice fade to zero at its end; the rest is untouched.
+ */
+                                               
+
 /** The whole number of frames nearest `ms` milliseconds at `sampleRate`. */
 function bufferFrames(ms        , sampleRate        )         {
   return Math.round(ms * sampleRate / 1000);
 }
 
 /**
- * The gain of the frame `k` frames after a slice's first frame when the slice
- * sounds for `decayFrames` frames, ending with a fade to zero over its last
- * `fadeFrames` frames (at least 1). The fade gain is t^`power`, t falling from
- * 1 at the fade's first frame to 0 at its last. Frames at or after
- * `decayFrames` have gain 0; frames before the slice (k < 0) have gain 1.
- * A `decayFrames` of 0 means no decay: every gain is 1.
+ * The gain of the frame `k` frames after the first frame of a slice
+ * `sliceFrames` long, under a decay of `decayFrames` frames.
+ * "recycle": (1 - k/decayFrames)^2, falling from 1 at the slice's first frame
+ * to 0 at `decayFrames`, and 0 from there on.
+ * "tinnitus": 1 until the last min(decayFrames, sliceFrames) frames of the
+ * slice, then (r/f)^3 where r is the frames left to the slice's end and f that
+ * fade length; 0 from the slice's end on.
+ * Frames before the slice (k < 0) have gain 1, and a `decayFrames` of 0 gives
+ * 1 everywhere.
  */
-function decayGain(k        , decayFrames        , fadeFrames        , power        )         {
+function decayGain(k        , sliceFrames        , decayFrames        , mode           )         {
   if (decayFrames <= 0 || k < 0) return 1;
-  if (k >= decayFrames) return 0;
-  const f = Math.max(1, Math.min(fadeFrames, decayFrames));
-  const i = k - (decayFrames - f);
-  if (i < 0) return 1;
-  const t = f === 1 ? 0 : 1 - i / (f - 1);
-  return Math.pow(t, power);
+  if (mode === "recycle") return k >= decayFrames ? 0 : Math.pow(1 - k / decayFrames, 2);
+  if (k >= sliceFrames) return 0;
+  const f = Math.min(decayFrames, sliceFrames);
+  const r = sliceFrames - k;
+  return r >= f ? 1 : Math.pow(r / f, 3);
 }
 
 /**
@@ -326,7 +336,7 @@ function manifestText(m          )         {
     `  "bpm": ${shortestWithPoint(m.bpm)},`,
     `  "measures": ${m.measures},`,
     ...((m.bufferMs ?? 0) > 0 ? [`  "buffer_ms": ${m.bufferMs},`] : []),
-    ...((m.decayMs ?? 0) > 0 ? [`  "decay_ms": ${m.decayMs},`] : []),
+    ...((m.decayMs ?? 0) > 0 ? [`  "decay_mode": ${jsonString(m.decayMode ?? "recycle")},`, `  "decay_ms": ${m.decayMs},`] : []),
     '  "region": {',
     `    "start": ${b[0]},`,
     `    "end": ${b[b.length - 1]}`,
@@ -611,6 +621,11 @@ return Object.freeze({ VERSION: "0.1.0", ...m_numbers, ...m_wav, ...m_midi, ...m
   const TEMPO_DECIMALS = 2;
   // Milliseconds. The largest decay accepted, rcy-export's bound (SPEC.md MAX_DECAY_MS).
   const MAX_DECAY_MS = 10000;
+  // Milliseconds. The shortest recycle decay accepted, rcy-export's bound (SPEC.md MIN_RECYCLE_DECAY_MS).
+  const MIN_RECYCLE_DECAY_MS = 27;
+  // Milliseconds. The decay slider's longest recycle step before ∞, and its tinnitus step.
+  const DECAY_SLIDER_MAX_MS = 2000;
+  const DECAY_SLIDER_STEP_MS = 5;
   // Ratios (unitless). The play tempo over the kit's tempo stays within these, so a
   // rendered loop stays a few times the break's length.
   const MIN_PLAY_RATIO = 0.25;
@@ -626,7 +641,7 @@ return Object.freeze({ VERSION: "0.1.0", ...m_numbers, ...m_wav, ...m_midi, ...m
   const CONSTANTS = {
     FIRST_KEY, LAST_KEY, MIN_VIEW_FRAMES, ZOOM_STEP, PICK_PIXELS, FLAG_PIXELS, TAIL_FADE_MS,
     TAIL_FADE_POWER, DEFAULT_RESOLUTION, DEFAULT_SENSITIVITY, AUDITION_KEYS, TEMPO_DECIMALS, BEATS_PER_MEASURE,
-    MAX_DECAY_MS, MIN_PLAY_RATIO, MAX_PLAY_RATIO,
+    MAX_DECAY_MS, MIN_RECYCLE_DECAY_MS, DECAY_SLIDER_MAX_MS, DECAY_SLIDER_STEP_MS, MIN_PLAY_RATIO, MAX_PLAY_RATIO,
   };
 
   // ---------------------------------------------------------------------
@@ -820,6 +835,14 @@ return Object.freeze({ VERSION: "0.1.0", ...m_numbers, ...m_wav, ...m_midi, ...m
     if (hasDecay && (!Number.isInteger(m.decay_ms) || m.decay_ms < 0 || m.decay_ms > MAX_DECAY_MS)) {
       refuse(`decay_ms ${JSON.stringify(m.decay_ms)} is not an integer from 0 to ${MAX_DECAY_MS}`);
     }
+    const hasDecayMode = Object.prototype.hasOwnProperty.call(m, "decay_mode");
+    if (hasDecayMode && m.decay_mode !== "recycle" && m.decay_mode !== "tinnitus") {
+      refuse(`decay_mode ${JSON.stringify(m.decay_mode)} is not "recycle" or "tinnitus"`);
+    }
+    const decayMode = hasDecayMode ? m.decay_mode : "recycle";
+    if (hasDecay && decayMode === "recycle" && m.decay_ms > 0 && m.decay_ms < MIN_RECYCLE_DECAY_MS) {
+      refuse(`decay_ms ${m.decay_ms} is below the recycle minimum ${MIN_RECYCLE_DECAY_MS}`);
+    }
 
     return {
       manifestPath,
@@ -833,6 +856,7 @@ return Object.freeze({ VERSION: "0.1.0", ...m_numbers, ...m_wav, ...m_midi, ...m
       measures: m.measures,
       bufferMs: Number.isInteger(m.buffer_ms) && m.buffer_ms > 0 ? m.buffer_ms : 0,
       decayMs: hasDecay ? m.decay_ms : 0,
+      decayMode,
       boundaries: b.slice(),
       slices,
       order,
@@ -872,14 +896,16 @@ return Object.freeze({ VERSION: "0.1.0", ...m_numbers, ...m_wav, ...m_midi, ...m
     return typeof bpm === "number" && Number.isFinite(bpm) && rcySdk.tempoWritable(bpm);
   }
 
-  function saveManifest(boundaries, slices, bpm, order, decayMs) {
+  function saveManifest(boundaries, slices, bpm, order, decayMs, decayMode) {
     if (!validEdit(boundaries, slices)) return { ok: false, error: "the edit is not a valid manifest" };
     if (!Array.isArray(order) || order.length < 1 ||
         !order.every((v) => Number.isInteger(v) && v >= 0 && v < slices.length)) {
       return { ok: false, error: "the slice order is not valid" };
     }
     if (!validTempo(bpm)) return { ok: false, error: "the tempo cannot be written to MIDI" };
-    if (!Number.isInteger(decayMs) || decayMs < 0 || decayMs > MAX_DECAY_MS) return { ok: false, error: "the decay is not valid" };
+    if (decayMode !== "recycle" && decayMode !== "tinnitus") return { ok: false, error: "the decay mode is not valid" };
+    if (!Number.isInteger(decayMs) || decayMs < 0 || decayMs > MAX_DECAY_MS ||
+        (decayMode === "recycle" && decayMs > 0 && decayMs < MIN_RECYCLE_DECAY_MS)) return { ok: false, error: "the decay is not valid" };
     const rel = path.relative(path.dirname(launch.outPath), launch.sourcePath).split(path.sep).join("/");
     let text;
     try {
@@ -891,6 +917,7 @@ return Object.freeze({ VERSION: "0.1.0", ...m_numbers, ...m_wav, ...m_midi, ...m
         measures: launch.measures,
         bufferMs: launch.bufferMs,
         decayMs,
+        decayMode,
         boundaries,
         slices: slices.map((s) => ({ key: s.key, file: s.file, role: s.role })),
         order: order.map((v) => v + 1),
@@ -953,7 +980,9 @@ return Object.freeze({ VERSION: "0.1.0", ...m_numbers, ...m_wav, ...m_midi, ...m
     let slices = [];
     let order = [];
     let bpm = 0; // beats per minute; the manifest's value until the tempo control or --bpm changes it
-    let decay = 0; // milliseconds each slice sounds (W29); 0 is whole
+    let decay = 0; // the decay in milliseconds (W29); 0 is off in both modes
+    let decayMode = "recycle"; // W29: "recycle" falls from each slice's start, "tinnitus" fades its end
+    const lastDecay = { recycle: 0, tinnitus: 0 }; // W29: each mode's latest decay, given back when the mode is chosen again
     let decaySession = null; // the history position of the latest edit while it is a decay change
     let recordedBpm = 0; // W30: the tempo as read, the one at which the audio plays as recorded
     let playMode = "time"; // W30: "time" keeps each slice's pitch, "pitch" resamples
@@ -982,6 +1011,8 @@ return Object.freeze({ VERSION: "0.1.0", ...m_numbers, ...m_wav, ...m_midi, ...m
     const sensValue = $("sens-value");
     const fldTempo = $("bpm");
     const fldDecay = $("decay");
+    const rngDecay = $("decay-slider");
+    const selDecayMode = $("decay-mode");
     const selPlayMode = $("play-mode");
     const statusReadout = $("status-readout");
     const statusMsg = $("status-msg");
@@ -1010,6 +1041,7 @@ return Object.freeze({ VERSION: "0.1.0", ...m_numbers, ...m_wav, ...m_midi, ...m
         playing: voice !== null,
         bpm,
         decay,
+        decayMode,
         playRate: playRatio(),
         playMode,
         dirty: isDirty(),
@@ -1034,7 +1066,7 @@ return Object.freeze({ VERSION: "0.1.0", ...m_numbers, ...m_wav, ...m_midi, ...m
       return { b: base.b.slice(), s: copySlices(base.s) };
     }
     // A snapshot holds source-order boundaries and slices, the tempo and the order.
-    const snapshot = () => { const src = toSource(); return { b: src.b, s: src.s, bpm, decay, o: order.slice(), l: [loopA, loopE] }; };
+    const snapshot = () => { const src = toSource(); return { b: src.b, s: src.s, bpm, decay, dm: decayMode, o: order.slice(), l: [loopA, loopE] }; };
     // W25: a shown line stands for a source cut: the start of the slice in the slot on its
     // right, and the last line for the end of the last slot's slice.
     function sourceCut(i) {
@@ -1083,7 +1115,7 @@ return Object.freeze({ VERSION: "0.1.0", ...m_numbers, ...m_wav, ...m_midi, ...m
     function toSourceOrder() {
       if (!reordered()) return;
       const src = toSource();
-      applySnapshot({ b: src.b, s: src.s, bpm, decay, o: identity(src.s.length) });
+      applySnapshot({ b: src.b, s: src.s, bpm, decay, dm: decayMode, o: identity(src.s.length) });
       slot = null; clip = null;
     }
     // Lays the audio out for the order: before L and after R as the source, between them the
@@ -1152,14 +1184,17 @@ return Object.freeze({ VERSION: "0.1.0", ...m_numbers, ...m_wav, ...m_midi, ...m
       bpm = snap.bpm;
       showTempo();
       decay = snap.decay || 0;
+      decayMode = snap.dm || "recycle";
+      lastDecay[decayMode] = decay;
       showDecay();
+      scheduleWave();
       showPlay();
       if (selected !== null && selected >= boundaries.length) selected = null;
     }
 
     function commit(b, s, sel, o, l) {
       history.length = hpos + 1;
-      history.push({ b: b.slice(), s: copySlices(s), bpm, decay, o: o ? o.slice() : identity(s.length), l: l ? l.slice() : null });
+      history.push({ b: b.slice(), s: copySlices(s), bpm, decay, dm: decayMode, o: o ? o.slice() : identity(s.length), l: l ? l.slice() : null });
       hpos = history.length - 1;
       applySnapshot(history[hpos]);
       selected = sel === undefined ? selected : sel;
@@ -1250,12 +1285,28 @@ return Object.freeze({ VERSION: "0.1.0", ...m_numbers, ...m_wav, ...m_midi, ...m
       return true;
     }
 
-    // W29: the decay is an edit like the tempo; a run of changes is one undo step.
-    function showDecay() { fldDecay.value = String(decay); }
-    function setDecay(value) {
-      if (value === decay) return;
-      const follows = decaySession !== null && decaySession === hpos && hpos === history.length - 1;
-      if (follows && (history[hpos - 1].decay || 0) === value) {
+    // W29: the decay and its mode are an edit like the tempo; a run of decay changes is one undo step.
+    // The slider's positions 0..100: recycle runs MIN_RECYCLE_DECAY_MS..DECAY_SLIDER_MAX_MS evenly
+    // in log and 100 is ∞ (off); tinnitus runs 0 (off) up in DECAY_SLIDER_STEP_MS steps.
+    function decayOfPos(v) {
+      if (decayMode === "tinnitus") return v * K.DECAY_SLIDER_STEP_MS;
+      return v >= 100 ? 0 : Math.round(K.MIN_RECYCLE_DECAY_MS * Math.pow(K.DECAY_SLIDER_MAX_MS / K.MIN_RECYCLE_DECAY_MS, v / 99));
+    }
+    function posOfDecay(ms) {
+      if (decayMode === "tinnitus") return Math.min(100, Math.round(ms / K.DECAY_SLIDER_STEP_MS));
+      if (ms === 0) return 100;
+      return Math.max(0, Math.min(99, Math.round((99 * Math.log(ms / K.MIN_RECYCLE_DECAY_MS)) / Math.log(K.DECAY_SLIDER_MAX_MS / K.MIN_RECYCLE_DECAY_MS))));
+    }
+    function showDecay() {
+      fldDecay.value = decayMode === "recycle" && decay === 0 ? "∞" : String(decay);
+      selDecayMode.value = decayMode;
+      rngDecay.value = String(posOfDecay(decay));
+    }
+    function setDecay(value, mode) {
+      if (mode === undefined) mode = decayMode;
+      if (value === decay && mode === decayMode) return;
+      const follows = mode === decayMode && decaySession !== null && decaySession === hpos && hpos === history.length - 1;
+      if (follows && (history[hpos - 1].decay || 0) === value && (history[hpos - 1].dm || "recycle") === mode) {
         history.length = hpos;
         hpos--;
         decaySession = null;
@@ -1263,18 +1314,17 @@ return Object.freeze({ VERSION: "0.1.0", ...m_numbers, ...m_wav, ...m_midi, ...m
         if (follows) history[hpos].decay = value;
         else {
           history.length = hpos + 1;
-          history.push(Object.assign(snapshot(), { decay: value }));
+          history.push(Object.assign(snapshot(), { decay: value, dm: mode }));
           hpos = history.length - 1;
         }
-        decaySession = hpos;
+        decaySession = mode === decayMode || follows ? hpos : null;
       }
       const t = decaySession;
       applySnapshot(history[hpos]);
       decaySession = t;
       transientSession = null;
       tempoSession = null;
-      logEvent("edit", { what: `Decay ${decay} ms`, boundaries: toSource().b, slices: slices.length, bpm, decay });
-      message(decay === 0 ? "Decay off: every slice sounds whole" : `Decay ${decay} ms`);
+      logEvent("edit", { what: `Decay ${decayMode} ${decay} ms`, boundaries: toSource().b, slices: slices.length, bpm, decay, decay_mode: decayMode });
       changed();
       replay();
     }
@@ -1282,16 +1332,27 @@ return Object.freeze({ VERSION: "0.1.0", ...m_numbers, ...m_wav, ...m_midi, ...m
     function onDecay() {
       if (!ready) return true;
       const text = fldDecay.value.trim();
-      if (text === String(decay)) return true;
-      const v = text === "" ? 0 : Number(text);
-      if (!(text === "" || /^\d+$/.test(text)) || v > K.MAX_DECAY_MS) {
+      const off = text === "" || (decayMode === "recycle" && (text === "∞" || /^inf/i.test(text)));
+      const v = off ? 0 : Number(text);
+      if (v === decay) { showDecay(); return true; }
+      const min = decayMode === "recycle" ? K.MIN_RECYCLE_DECAY_MS : 0;
+      if (!off && (!/^\d+$/.test(text) || v > K.MAX_DECAY_MS || (v > 0 && v < min))) {
         showDecay();
         tempoRefused = true; // the press now being handled does not save or close
-        message(`Decay not changed: it must be a whole number of milliseconds from 0 to ${K.MAX_DECAY_MS}`, true);
+        message(decayMode === "recycle"
+          ? `Decay not changed: ∞, or a whole number of milliseconds from ${min} to ${K.MAX_DECAY_MS}`
+          : `Decay not changed: a whole number of milliseconds from 0 to ${K.MAX_DECAY_MS}`, true);
         return false;
       }
       setDecay(v);
       return true;
+    }
+    function onDecaySlider() { if (ready) setDecay(decayOfPos(Number(rngDecay.value))); }
+    function onDecayMode() {
+      selDecayMode.blur();
+      const m = selDecayMode.value;
+      if (!ready || m === decayMode) return;
+      setDecay(lastDecay[m], m);
     }
     // W30: the mode changes only what is heard.
     function showPlay() { selPlayMode.value = playMode; }
@@ -2000,36 +2061,55 @@ return Object.freeze({ VERSION: "0.1.0", ...m_numbers, ...m_wav, ...m_midi, ...m
       if (!(recordedBpm > 0) || bpm === recordedBpm) return 1;
       return Math.min(K.MAX_PLAY_RATIO, Math.max(K.MIN_PLAY_RATIO, bpm / recordedBpm));
     }
-    // W29: the frames a slice sounds; 0 is the whole slice.
-    // the whole number of frames nearest the decay, as rcySdk.bufferFrames gives it to rcy-export (SPEC.md R26)
+    // W29: the decay in frames, the whole number nearest it, as rcySdk.bufferFrames gives it to rcy-export (SPEC.md R26); 0 is off.
     function decayLength() { return decay > 0 ? Math.round((decay * sr) / 1000) : 0; }
-    // Copies shown frames [from, end) into channel arrays at position at, ending with the tail fade when fade.
-    function putFrames(out, at, from, end, fade) {
+    // W29: rcySdk.decayGain (SPEC.md R26) of frame k of a slice len frames long.
+    function decayGainAt(k, len) {
+      const D = decayLength();
+      if (D <= 0 || k < 0) return 1;
+      if (decayMode === "recycle") return k >= D ? 0 : Math.pow(1 - k / D, 2);
+      if (k >= len) return 0;
+      const f = Math.min(D, len);
+      const r = len - k;
+      return r >= f ? 1 : Math.pow(r / f, 3);
+    }
+    // W29: the decay gain of shown frame f: that of its slice, 1 outside the slices.
+    function gainAtFrame(f) {
+      const k = sliceAt(f);
+      return k < 0 ? 1 : decayGainAt(f - boundaries[k], boundaries[k + 1] - boundaries[k]);
+    }
+    // Copies shown frames [from, end) into channel arrays at position at, with the decay of the
+    // slice from s0 to s1 when s0 is given, ending with the tail fade when fade.
+    function putFrames(out, at, from, end, fade, s0, s1) {
       const len = end - from;
       const fadeLen = fade ? Math.min(len, Math.max(1, Math.round((K.TAIL_FADE_MS * sr) / 1000))) : 0;
+      const decayed = s0 !== undefined && s0 !== null && decayLength() > 0;
       for (let c = 0; c < nch; c++) {
         const d = f32[c].subarray(from, end);
         out[c].set(d, at);
+        if (decayed) for (let i = 0; i < len; i++) out[c][at + i] = d[i] * decayGainAt(from + i - s0, s1 - s0);
         for (let i = 0; i < fadeLen; i++) {
           // t falls from 1 at the fade's first frame to 0 at the slice's last frame
           const t = fadeLen === 1 ? 0 : 1 - i / (fadeLen - 1);
-          out[c][at + len - fadeLen + i] = d[len - fadeLen + i] * Math.pow(t, K.TAIL_FADE_POWER);
+          out[c][at + len - fadeLen + i] *= Math.pow(t, K.TAIL_FADE_POWER);
         }
       }
     }
-    // Plays shown frames [from, to) of the slice that starts at sliceStart: up to the decay
+    // Plays shown frames [from, to) of the slice that starts at sliceStart with its decay
     // (W29), ending with the tail fade, resampled by the play ratio in pitch mode (W30).
     function playRange(from, to, sliceStart) {
       const D = decayLength();
       const s0 = sliceStart === undefined ? from : sliceStart;
-      const end = D > 0 ? Math.min(to, s0 + D) : to;
+      const k = sliceAt(s0);
+      const s1 = k >= 0 ? boundaries[k + 1] : to;
+      const end = D > 0 && decayMode === "recycle" ? Math.min(to, s0 + D) : to;
       if (!(end > from)) { message("Nothing to hear here: the decay has silenced this part of the slice"); return; }
       logEvent("play", { from, to: end });
       const len = end - from;
       const buf = actx.createBuffer(nch, len, sr);
       const out = [];
       for (let c = 0; c < nch; c++) out.push(new Float32Array(len));
-      putFrames(out, 0, from, end, true);
+      putFrames(out, 0, from, end, true, k >= 0 ? s0 : null, s1);
       for (let c = 0; c < nch; c++) buf.copyToChannel(out[c], c);
       const src = actx.createBufferSource();
       src.buffer = buf;
@@ -2064,11 +2144,11 @@ return Object.freeze({ VERSION: "0.1.0", ...m_numbers, ...m_wav, ...m_midi, ...m
       const segs = [];
       for (let a = A; a < B;) {
         const k = sliceAt(a);
-        let b, s0 = null;
-        if (k >= 0) { b = Math.min(B, boundaries[k + 1]); s0 = boundaries[k]; }
+        let b, s0 = null, s1 = null;
+        if (k >= 0) { b = Math.min(B, boundaries[k + 1]); s0 = boundaries[k]; s1 = boundaries[k + 1]; }
         else if (a < boundaries[0]) b = Math.min(B, boundaries[0]);
         else b = B;
-        segs.push({ a, b, s0 });
+        segs.push({ a, b, s0, s1 });
         a = b;
       }
       const total = Math.max(1, Math.round((B - A) / scale));
@@ -2078,10 +2158,10 @@ return Object.freeze({ VERSION: "0.1.0", ...m_numbers, ...m_wav, ...m_midi, ...m
         const p = Math.round((g.a - A) / scale);
         const q = i + 1 < segs.length ? Math.round((segs[i + 1].a - A) / scale) : total;
         let end = g.b;
-        if (g.s0 !== null && D > 0) end = Math.min(end, g.s0 + D);
+        if (g.s0 !== null && D > 0 && decayMode === "recycle") end = Math.min(end, g.s0 + D);
         end = Math.min(end, g.a + (q - p));
         if (end <= g.a) return;
-        putFrames(out, p, g.a, end, end < g.b || p + (end - g.a) < q);
+        putFrames(out, p, g.a, end, end < g.b || p + (end - g.a) < q, g.s0, g.s1);
       });
       const buf = actx.createBuffer(nch, total, sr);
       for (let c = 0; c < nch; c++) buf.copyToChannel(out[c], c);
@@ -2251,7 +2331,7 @@ return Object.freeze({ VERSION: "0.1.0", ...m_numbers, ...m_wav, ...m_midi, ...m
     }
     function runReport(dirtyOverride) {
       const k = kept();
-      return { opening, events, final: { boundaries: k.b, slices: k.s, order: k.o.map((v) => v + 1), bpm, decay_ms: decay, dirty: dirtyOverride === undefined ? isDirty() : dirtyOverride } };
+      return { opening, events, final: { boundaries: k.b, slices: k.s, order: k.o.map((v) => v + 1), bpm, decay_ms: decay, decay_mode: decayMode, dirty: dirtyOverride === undefined ? isDirty() : dirtyOverride } };
     }
     let expectSlices = null;
     let painted = false; // the first frame after load has been presented
@@ -2630,7 +2710,7 @@ return Object.freeze({ VERSION: "0.1.0", ...m_numbers, ...m_wav, ...m_midi, ...m
       message("Saving…");
       let r;
       try {
-        r = await ipcRenderer.invoke("rcy-save", { boundaries: k.b, slices: k.s, order: k.o, bpm, decay, report: runReport(false) });
+        r = await ipcRenderer.invoke("rcy-save", { boundaries: k.b, slices: k.s, order: k.o, bpm, decay, decayMode, report: runReport(false) });
       } catch (err) {
         r = { ok: false, error: String(err && err.message ? err.message : err) };
       }
@@ -2706,7 +2786,8 @@ return Object.freeze({ VERSION: "0.1.0", ...m_numbers, ...m_wav, ...m_midi, ...m
     function changed() {
       updateButtons();
       updateReadout();
-      scheduleOverlay();
+      // W29: the waveform shows the decay, so it is redrawn while one is on
+      if (decayLength() > 0) scheduleWave(); else scheduleOverlay();
     }
 
     // ------------------------------------------------------------------
@@ -2717,8 +2798,7 @@ return Object.freeze({ VERSION: "0.1.0", ...m_numbers, ...m_wav, ...m_midi, ...m
       bg: "#0f1216",
       plotBg: "#151a21",
       plotBgOut: "#0c0f13",
-      decay: "#ff9f43",              // W29: the decay line, bright against the waveform
-      decayShade: "rgba(0,0,0,0.6)", // W29: the silenced rest of a slice
+      decayed: "#3a434d",            // W29: the original waveform behind the decay, the part not heard
       grid: "rgba(255,255,255,0.05)",
       zero: "rgba(170,200,220,0.28)",
       zeroStrong: "rgba(190,215,235,0.55)",
@@ -2937,6 +3017,8 @@ return Object.freeze({ VERSION: "0.1.0", ...m_numbers, ...m_wav, ...m_midi, ...m
           // each device-pixel column: min to max, and the RMS inside it
           const env = new Path2D();
           const rms = new Path2D();
+          const dead = new Path2D(); // W29: the original where the decay lowers it
+          const decayOn = decayLength() > 0;
           for (let i = 0; i < pw; i++) {
             const fa = viewStart + i * fpp;
             let a = Math.floor(fa);
@@ -2946,14 +3028,18 @@ return Object.freeze({ VERSION: "0.1.0", ...m_numbers, ...m_wav, ...m_midi, ...m
             if (b > N) b = N;
             if (a >= b) continue;
             const s = rangeStats(c, a, b);
-            const y0 = yOf(s.mx);
-            const y1 = yOf(s.mn);
+            const gn = decayOn ? gainAtFrame(Math.floor(fa)) : 1;
+            if (gn < 1) dead.rect(px + i, yOf(s.mx), 1, Math.max(1, yOf(s.mn) - yOf(s.mx)));
+            const y0 = yOf(s.mx * gn);
+            const y1 = yOf(s.mn * gn);
             env.rect(px + i, y0, 1, Math.max(1, y1 - y0));
-            const r = Math.sqrt(s.ss / s.n);
+            const r = Math.sqrt(s.ss / s.n) * gn;
             const r0 = Math.max(y0, yOf(r));
             const r1 = Math.min(y1, yOf(-r));
             if (r1 > r0) rms.rect(px + i, r0, 1, r1 - r0);
           }
+          g.fillStyle = COLORS.decayed;
+          g.fill(dead);
           g.fillStyle = COLORS.env;
           g.fill(env);
           g.fillStyle = COLORS.rms;
@@ -2964,13 +3050,23 @@ return Object.freeze({ VERSION: "0.1.0", ...m_numbers, ...m_wav, ...m_midi, ...m
           const fa = Math.max(0, Math.floor(viewStart) - 1);
           const fb = Math.min(N - 1, Math.ceil(viewEnd) + 1);
           const xOf = (f) => px + ((f - viewStart + 0.0) / span) * pw;
-          g.strokeStyle = COLORS.line;
           g.lineWidth = Math.max(1, 1.25 * dpr);
           g.lineJoin = "round";
+          const decayOn = decayLength() > 0;
+          const gains = [];
+          for (let f = fa; f <= fb; f++) gains.push(decayOn ? gainAtFrame(f) : 1);
+          if (decayOn) {
+            // W29: the original, behind what is heard
+            g.strokeStyle = COLORS.decayed;
+            g.beginPath();
+            for (let f = fa; f <= fb; f++) { const X = xOf(f), Y = yOf(x[f]); if (f === fa) g.moveTo(X, Y); else g.lineTo(X, Y); }
+            g.stroke();
+          }
+          g.strokeStyle = COLORS.line;
           g.beginPath();
           for (let f = fa; f <= fb; f++) {
             const X = xOf(f);
-            const Y = yOf(x[f]);
+            const Y = yOf(x[f] * gains[f - fa]);
             if (f === fa) g.moveTo(X, Y); else g.lineTo(X, Y);
           }
           g.stroke();
@@ -2980,7 +3076,7 @@ return Object.freeze({ VERSION: "0.1.0", ...m_numbers, ...m_wav, ...m_midi, ...m
             g.beginPath();
             for (let f = fa; f <= fb; f++) {
               const X = xOf(f);
-              const Y = yOf(x[f]);
+              const Y = yOf(x[f] * gains[f - fa]);
               g.moveTo(X + rad, Y);
               g.arc(X, Y, rad, 0, Math.PI * 2);
             }
@@ -3048,45 +3144,6 @@ return Object.freeze({ VERSION: "0.1.0", ...m_numbers, ...m_wav, ...m_midi, ...m
       for (const pl of layout.plots) {
         if (XL > p.x) g.fillRect(p.x, pl.y, Math.min(XL, right) - p.x, pl.height);
         if (XR < right) g.fillRect(Math.max(XR, p.x), pl.y, right - Math.max(XR, p.x), pl.height);
-      }
-      // W29: the decay on every slice: a gain line at full level until the fade, the fade's
-      // t^3 slope down to zero, and the silenced rest of the slice shaded.
-      const D = decayLength();
-      if (D > 0) {
-        const F = Math.max(1, Math.round((K.TAIL_FADE_MS * sr) / 1000));
-        for (let k = 0; k < slices.length; k++) {
-          const s0 = b[k], s1 = b[k + 1];
-          const xs = xOfFrame(s0), xe = xOfFrame(s1);
-          if (xe < p.x || xs > right) continue;
-          const cut = D < s1 - s0;
-          const fEnd = Math.min(s1, s0 + D), fStart = Math.max(s0, fEnd - Math.min(F, D));
-          for (const pl of layout.plots) {
-            const yTop = pl.y + 3, yBot = pl.y + pl.height - 3;
-            if (cut) {
-              const xd = Math.max(p.x, xOfFrame(fEnd)), xq = Math.min(right, xe);
-              if (xq > xd) { g.fillStyle = COLORS.decayShade; g.fillRect(xd, pl.y, xq - xd, pl.height); }
-            }
-            g.save();
-            g.beginPath(); g.rect(p.x, pl.y, p.width, pl.height); g.clip();
-            g.strokeStyle = COLORS.decay;
-            g.lineWidth = 2;
-            g.beginPath();
-            g.moveTo(xs, yTop);
-            if (cut) {
-              g.lineTo(xOfFrame(fStart), yTop);
-              const n = Math.max(2, Math.min(64, Math.ceil(Math.abs(xOfFrame(fEnd) - xOfFrame(fStart)))));
-              for (let i = 1; i <= n; i++) {
-                const t = 1 - i / n;
-                g.lineTo(xOfFrame(fStart + (fEnd - fStart) * (i / n)), yBot - (yBot - yTop) * Math.pow(t, K.TAIL_FADE_POWER));
-              }
-              g.lineTo(xe, yBot);
-            } else {
-              g.lineTo(xe, yTop);
-            }
-            g.stroke();
-            g.restore();
-          }
-        }
       }
       // strip background
       g.fillStyle = "#12161b";
@@ -3312,6 +3369,9 @@ return Object.freeze({ VERSION: "0.1.0", ...m_numbers, ...m_wav, ...m_midi, ...m
     fldTempo.addEventListener("input", () => { tempoTouched = true; });
     fldTempo.addEventListener("change", onTempo);
     fldDecay.addEventListener("change", onDecay);
+    rngDecay.addEventListener("input", onDecaySlider);
+    rngDecay.addEventListener("change", () => rngDecay.blur());
+    selDecayMode.addEventListener("change", onDecayMode);
     selPlayMode.addEventListener("change", () => { selPlayMode.blur(); setPlayMode(selPlayMode.value); });
     // A press on the waveform ends typing in the tempo control.
     overCanvas.addEventListener("mousedown", () => {
@@ -3343,7 +3403,7 @@ return Object.freeze({ VERSION: "0.1.0", ...m_numbers, ...m_wav, ...m_midi, ...m
       pyramid = f32.map(buildPyramid);
       srcF32 = f32; srcI16 = i16; srcPyramid = pyramid; srcN = N;
       recordedBpm = init.bpm;
-      applySnapshot({ b: init.boundaries, s: init.slices, bpm: init.bpm, decay: init.decay, o: init.order });
+      applySnapshot({ b: init.boundaries, s: init.slices, bpm: init.bpm, decay: init.decay, dm: init.decayMode, o: init.order });
       history = [snapshot()];
       hpos = 0;
       savedSnapshot = history[0];
@@ -3413,7 +3473,7 @@ return Object.freeze({ VERSION: "0.1.0", ...m_numbers, ...m_wav, ...m_midi, ...m
     button:active { background: #3a4757; }
     select { font: inherit; color: #e6edf3; background: #27303b; border: 1px solid #36414e; border-radius: 5px; padding: 3px 4px; }
     input[type=range] { width: 140px; accent-color: #f3c04f; }
-    input[type=number] { font: inherit; color: #e6edf3; background: #27303b; border: 1px solid #36414e; border-radius: 5px;
+    input[type=number], input.decay-field { font: inherit; color: #e6edf3; background: #27303b; border: 1px solid #36414e; border-radius: 5px;
       padding: 3px 4px; width: 9ch; font-variant-numeric: tabular-nums; user-select: text; -webkit-user-select: text; }
     #sens-value { display: inline-block; width: 2ch; text-align: right; color: #e6edf3; font-variant-numeric: tabular-nums; }
     #file { margin-left: auto; text-align: right; line-height: 1.25; }
@@ -3460,8 +3520,11 @@ return Object.freeze({ VERSION: "0.1.0", ...m_numbers, ...m_wav, ...m_midi, ...m
     <label for="bpm">tempo</label>
     <input id="bpm" type="number" step="any" min="0" tabindex="-1" title="The kit's tempo: what you hear and what its MIDI file plays at. Below the break's own tempo is slower, above is faster; M switches same pitch and pitch follows">
     <label for="bpm">bpm</label>
-    <label for="decay">decay</label>
-    <input id="decay" type="number" step="5" min="0" max="10000" tabindex="-1" title="Each slice sounds this many milliseconds, then fades out; 0 plays it whole. Saved with the kit and printed into its slices">
+  </div>
+  <div class="group">
+    <select id="decay-mode" tabindex="-1"><option value="recycle">recycle</option><option value="tinnitus">tinnitus</option></select>
+    <input id="decay-slider" type="range" min="0" max="100" step="1" value="100" tabindex="-1">
+    <input id="decay" type="text" inputmode="numeric" tabindex="-1" class="decay-field">
     <label for="decay">ms</label>
   </div>
   <div class="group">
@@ -3517,7 +3580,7 @@ return Object.freeze({ VERSION: "0.1.0", ...m_numbers, ...m_wav, ...m_midi, ...m
       exit_code: code,
       outcome: code === 0 ? "saved" : "closed without saving",
       manifest: launch.manifestPath,
-      manifest_read: { boundaries: launch.boundaries, slices: launch.slices, bpm: launch.bpm, decay_ms: launch.decayMs, measures: launch.measures },
+      manifest_read: { boundaries: launch.boundaries, slices: launch.slices, bpm: launch.bpm, decay_ms: launch.decayMs, decay_mode: launch.decayMode, measures: launch.measures },
       opening: pageReport ? pageReport.opening : null,
       events: pageReport ? pageReport.events : [],
       final: pageReport ? pageReport.final : null,
@@ -3550,6 +3613,7 @@ return Object.freeze({ VERSION: "0.1.0", ...m_numbers, ...m_wav, ...m_midi, ...m
     order: launch.order,
     bpm: launch.bpm,
     decay: launch.decayMs,
+    decayMode: launch.decayMode,
     measures: launch.measures,
     tempoGrammar: TEMPO_GRAMMAR,
     title: path.basename(launch.manifestPath),
@@ -3557,7 +3621,7 @@ return Object.freeze({ VERSION: "0.1.0", ...m_numbers, ...m_wav, ...m_midi, ...m
   }));
 
   ipcMain.handle("rcy-save", (_e, edit) => {
-    const r = saveManifest(edit && edit.boundaries, edit && edit.slices, edit && edit.bpm, edit && edit.order, edit && edit.decay);
+    const r = saveManifest(edit && edit.boundaries, edit && edit.slices, edit && edit.bpm, edit && edit.order, edit && edit.decay, edit && edit.decayMode);
     if (r.ok) {
       savedOnce = true;
       pageReport = edit.report;
@@ -3592,7 +3656,11 @@ return Object.freeze({ VERSION: "0.1.0", ...m_numbers, ...m_wav, ...m_midi, ...m
     // No application menu: its default shortcuts (Cmd+W, Cmd+Z, Cmd+Q) would
     // bypass W05 and W13. Every key reaches the page instead.
     Menu.setApplicationMenu(null);
+    // A person's window comes to the front when it opens; RCY_WINDOW_HIDDEN=1 (the
+    // scenarios) keeps it off the screen, so tests never cover or take focus from a session.
+    const hidden = process.env.RCY_WINDOW_HIDDEN === "1";
     win = new BrowserWindow({
+      show: !hidden,
       width: 1280,
       height: 760,
       minWidth: 640,
@@ -3609,6 +3677,7 @@ return Object.freeze({ VERSION: "0.1.0", ...m_numbers, ...m_wav, ...m_midi, ...m
         autoplayPolicy: "no-user-gesture-required",
       },
     });
+    if (!hidden) { app.focus({ steal: true }); win.focus(); }
     win.on("page-title-updated", (e) => e.preventDefault());
     win.on("close", (e) => {
       if (exiting) return;

@@ -55,7 +55,7 @@ const launched = [];
 async function open(manifest, out, extra) {
   const record = path.join(scratch, "run-" + (runs++) + ".json");
   const args = [ARTIFACT, "--manifest", manifest, "--record", record].concat(out ? ["--out", out] : [], extra || []);
-  const app = await _electron.launch({ executablePath: ELECTRON, args });
+  const app = await _electron.launch({ executablePath: ELECTRON, args, env: { ...process.env, RCY_WINDOW_HIDDEN: "1" } });
   launched.push(app.process().pid);
   const exit = new Promise((resolve) => app.process().on("exit", (code) => resolve(code)));
   const page = await app.firstWindow();
@@ -71,6 +71,18 @@ const leave = (action) => action.catch(() => {});
 const waitSaved = (w, n = 1) => w.page.waitForFunction((k) => rcyWindowState().saves >= k, n, { timeout: EXIT_TIMEOUT_MS });
 const midY = (s) => s.plot.y + s.plot.height / 2;
 const read = (f) => JSON.parse(fs.readFileSync(f, "utf8"));
+// The first channel of the source WAV at frame f, as a 16-bit sample.
+const readWavFrames = () => {
+  const b = fs.readFileSync(AMEN);
+  let o = 12, ch = 2, data = -1;
+  while (o + 8 <= b.length) {
+    const id = b.toString("ascii", o, o + 4), size = b.readUInt32LE(o + 4);
+    if (id === "fmt ") ch = b.readUInt16LE(o + 10);
+    if (id === "data") { data = o + 8; break; }
+    o += 8 + size + (size & 1);
+  }
+  return (f) => b.readInt16LE(data + f * ch * 2);
+};
 const meta = (m) => m.slices.map((s) => [s.key, s.file, s.role]);
 const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, `${what}: ${a} vs ${b} (tolerance ${tol})`);
 function acceptedByExport(manifest) {
@@ -815,7 +827,8 @@ const scenarios = {
     const w = await open(amenManifest, out);
     const typeIn = async (id, text) => { await w.page.locator(id).fill(text); await w.page.keyboard.press("Enter"); };
     let s = await w.state();
-    assert.equal(s.decay, 0); assert.equal(s.playRate, 1); assert.equal(s.playMode, "time");
+    assert.equal(s.decay, 0); assert.equal(s.decayMode, "recycle"); assert.equal(s.playRate, 1); assert.equal(s.playMode, "time");
+    assert.equal(await w.page.locator("#decay").inputValue(), "∞", "a recycle decay of 0 reads as ∞");
     // a run of decay changes is one undo step
     await typeIn("#decay", "50");
     await typeIn("#decay", "60");
@@ -826,8 +839,10 @@ const scenarios = {
     assert.equal(s.decay, 0, "undo removes the whole run"); assert.equal(s.dirty, false);
     await w.page.keyboard.press("Shift+Meta+z");
     assert.equal((await w.state()).decay, 60);
-    // out of range is refused and changes nothing
+    // out of range, or below the recycle minimum, is refused and changes nothing
     await typeIn("#decay", "20000");
+    assert.equal((await w.state()).decay, 60);
+    await typeIn("#decay", "20");
     assert.equal((await w.state()).decay, 60);
     // what a person types in the tempo control is what they hear
     await typeIn("#bpm", "40");
@@ -859,9 +874,9 @@ const scenarios = {
     await leave(w.page.keyboard.press("Meta+w"));
     assert.equal(await w.exitCode(), 0);
     const m = read(out);
-    assert.equal(m.decay_ms, 60);
+    assert.equal(m.decay_ms, 60); assert.equal(m.decay_mode, "recycle");
     assert.deepEqual(m.boundaries, a.boundaries);
-    assert.equal(read(w.record).final.decay_ms, 60);
+    assert.equal(read(w.record).final.decay_ms, 60); assert.equal(read(w.record).final.decay_mode, "recycle");
     const dir = path.join(scratch, "decayed-kit");
     const r = spawnSync("node", [RCY_EXPORT, "--from-manifest", out, "--out", dir], { encoding: "utf8" });
     assert.equal(r.status, 0, r.stderr);
@@ -872,6 +887,44 @@ const scenarios = {
     for (let f = 0; f < D - 200; f++) loud = Math.max(loud, at(f));
     assert.ok(loud > 1000, "the slice sounds before the decay");
     for (let f = D; f < a.boundaries[1] - a.boundaries[0]; f++) assert.equal(at(f), 0, "silent from the decay on, frame " + f);
+  },
+  "26 tinnitus decay fades the last milliseconds of every slice; each mode keeps its own value": async () => {
+    const out = path.join(scratch, "tinnitus.rcy.json"), a = read(amenManifest);
+    const w = await open(amenManifest, out);
+    const typeIn = async (id, text) => { await w.page.locator(id).fill(text); await w.page.keyboard.press("Enter"); };
+    await typeIn("#decay", "120");
+    await w.page.selectOption("#decay-mode", "tinnitus");
+    let s = await w.state();
+    assert.equal(s.decayMode, "tinnitus"); assert.equal(s.decay, 0, "tinnitus starts off");
+    await typeIn("#decay", "20");
+    assert.equal((await w.state()).decay, 20, "tinnitus takes values below the recycle minimum");
+    await typeIn("#decay", "80");
+    await w.page.selectOption("#decay-mode", "recycle");
+    assert.equal((await w.state()).decay, 120, "recycle gets its value back");
+    await w.page.selectOption("#decay-mode", "tinnitus");
+    s = await w.state();
+    assert.equal(s.decay, 80); assert.equal(s.decayMode, "tinnitus");
+    await w.page.keyboard.press("Meta+z");
+    assert.equal((await w.state()).decayMode, "recycle", "a mode change is an undo step");
+    await w.page.keyboard.press("Shift+Meta+z");
+    await w.page.keyboard.press("2");
+    assert.equal((await w.state()).playing, true, "a slice auditions with the decay");
+    await w.page.keyboard.press("Meta+s");
+    await waitSaved(w);
+    await leave(w.page.keyboard.press("Meta+w"));
+    assert.equal(await w.exitCode(), 0);
+    const m = read(out);
+    assert.equal(m.decay_ms, 80); assert.equal(m.decay_mode, "tinnitus");
+    assert.equal(read(w.record).final.decay_mode, "tinnitus");
+    const dir = path.join(scratch, "tinnitus-kit");
+    const r = spawnSync("node", [RCY_EXPORT, "--from-manifest", out, "--out", dir], { encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    const src = readWavFrames(), wav = fs.readFileSync(path.join(dir, "001.wav")), ch = m.channels;
+    const n = a.boundaries[1] - a.boundaries[0], D = Math.round(80 * RATE / 1000);
+    const at = (f) => wav.readInt16LE(44 + f * ch * 2);
+    assert.equal((wav.length - 44) / (2 * ch), n, "the file keeps its length");
+    for (let f = 0; f < n - D; f += 97) assert.equal(at(f), src(a.boundaries[0] + f), "untouched before the fade, frame " + f);
+    assert.ok(Math.abs(at(n - 1)) <= 1, "the slice ends at zero");
   },
 };
 
