@@ -393,7 +393,7 @@
     let bpm = 0; // beats per minute; the manifest's value until the tempo control or --bpm changes it
     let decay = 0; // milliseconds each slice sounds (W29); 0 is whole
     let decaySession = null; // the history position of the latest edit while it is a decay change
-    let playBpm = null; // W30: the tempo audition plays at; null is the kit's tempo
+    let recordedBpm = 0; // W30: the tempo as read, the one at which the audio plays as recorded
     let playMode = "time"; // W30: "time" keeps each slice's pitch, "pitch" resamples
     let tempoSession = null; decaySession = null; // the history position of the latest edit while it is a tempo change
     let history = []; // snapshots; history[0] is the manifest as read
@@ -420,7 +420,6 @@
     const sensValue = $("sens-value");
     const fldTempo = $("bpm");
     const fldDecay = $("decay");
-    const fldPlay = $("play-bpm");
     const selPlayMode = $("play-mode");
     const statusReadout = $("status-readout");
     const statusMsg = $("status-msg");
@@ -449,7 +448,7 @@
         playing: voice !== null,
         bpm,
         decay,
-        playBpm: playBpm === null ? bpm : playBpm,
+        playRate: playRatio(),
         playMode,
         dirty: isDirty(),
         saved: hasSaved,
@@ -663,8 +662,11 @@
       applySnapshot(history[hpos]);
       transientSession = null;
       logEvent("edit", { what: `Tempo ${tempoText(bpm)} bpm`, boundaries: toSource().b, slices: slices.length, bpm });
-      message(`Tempo ${tempoText(bpm)} bpm`);
+      const r = bpm / recordedBpm;
+      message(`Tempo ${tempoText(bpm)} bpm: heard ${playMode === "time" ? "at the same pitch" : "with pitch following"}` +
+        (r < K.MIN_PLAY_RATIO || r > K.MAX_PLAY_RATIO ? `, audition held at ${r < 1 ? K.MIN_PLAY_RATIO : K.MAX_PLAY_RATIO} times the break's speed` : "") + " (M switches)");
       changed();
+      replay();
     }
 
     // The control shows a rounded tempo, so its text is read only after the
@@ -729,29 +731,8 @@
       setDecay(v);
       return true;
     }
-    // W30: the play tempo and mode change only what is heard.
-    function showPlay() {
-      fldPlay.placeholder = tempoText(bpm);
-      fldPlay.value = playBpm === null ? "" : tempoText(playBpm);
-      selPlayMode.value = playMode;
-    }
-    function onPlayBpm() {
-      if (!ready) return true;
-      const text = fldPlay.value.trim();
-      if (text === "") { if (playBpm !== null) { playBpm = null; playChanged(); } return true; }
-      if (playBpm !== null && text === tempoText(playBpm)) return true;
-      const v = Number(text);
-      const r = v / bpm;
-      if (!info.tempoGrammar.test(text) || !(r >= K.MIN_PLAY_RATIO && r <= K.MAX_PLAY_RATIO)) {
-        showPlay();
-        tempoRefused = true;
-        message(`Play tempo not changed: it must be a number of beats per minute from ${tempoText(bpm * K.MIN_PLAY_RATIO)} to ${tempoText(bpm * K.MAX_PLAY_RATIO)}`, true);
-        return false;
-      }
-      playBpm = v;
-      playChanged();
-      return true;
-    }
+    // W30: the mode changes only what is heard.
+    function showPlay() { selPlayMode.value = playMode; }
     function setPlayMode(m) {
       if (m === playMode) return;
       playMode = m;
@@ -759,8 +740,8 @@
     }
     function playChanged() {
       showPlay();
-      logEvent("play-at", { bpm: playBpm === null ? bpm : playBpm, mode: playMode });
-      message(`Playing at ${tempoText(playBpm === null ? bpm : playBpm)} bpm, ${playMode === "time" ? "same pitch" : "pitch follows tempo"}`);
+      logEvent("play-at", { bpm, mode: playMode });
+      message(`Hearing ${tempoText(bpm)} bpm ${playMode === "time" ? "at the same pitch" : "with pitch following tempo"} (M switches)`);
       replay();
     }
     // A loop that is playing goes on from where it is with what changed.
@@ -779,6 +760,7 @@
       applySnapshot(history[hpos]);
       logEvent("undo", { boundaries: toSource().b, order: order.map((v) => v + 1), loop: [loopA + 1, loopE], bpm });
       message("Undo");
+      replay();
       changed();
     }
 
@@ -791,6 +773,7 @@
       applySnapshot(history[hpos]);
       logEvent("redo", { boundaries: toSource().b, order: order.map((v) => v + 1), loop: [loopA + 1, loopE], bpm });
       message("Redo");
+      replay();
       changed();
     }
 
@@ -1450,7 +1433,11 @@
     }
 
     // W30: the play tempo over the kit's tempo.
-    function playRatio() { return playBpm === null ? 1 : playBpm / bpm; }
+    // The tempo over the tempo as read, held within MIN_PLAY_RATIO..MAX_PLAY_RATIO.
+    function playRatio() {
+      if (!(recordedBpm > 0) || bpm === recordedBpm) return 1;
+      return Math.min(K.MAX_PLAY_RATIO, Math.max(K.MIN_PLAY_RATIO, bpm / recordedBpm));
+    }
     // W29: the frames a slice sounds; 0 is the whole slice.
     // the whole number of frames nearest the decay, as rcySdk.bufferFrames gives it to rcy-export (SPEC.md R26)
     function decayLength() { return decay > 0 ? Math.round((decay * sr) / 1000) : 0; }
@@ -1971,7 +1958,7 @@
       const inTempo = document.activeElement === fldTempo;
       // The decay and play tempo fields keep their keys the same way (W29, W30).
       const field = document.activeElement === fldDecay ? { el: fldDecay, apply: onDecay, restore: showDecay }
-        : document.activeElement === fldPlay ? { el: fldPlay, apply: onPlayBpm, restore: showPlay } : null;
+        : null;
       if (field) {
         if ((e.metaKey || e.ctrlKey) && !e.altKey && (lower === "s" || lower === "w")) {
           const ok = field.apply();
@@ -2722,13 +2709,11 @@
     fldTempo.addEventListener("input", () => { tempoTouched = true; });
     fldTempo.addEventListener("change", onTempo);
     fldDecay.addEventListener("change", onDecay);
-    fldPlay.addEventListener("change", onPlayBpm);
     selPlayMode.addEventListener("change", () => { selPlayMode.blur(); setPlayMode(selPlayMode.value); });
     // A press on the waveform ends typing in the tempo control.
     overCanvas.addEventListener("mousedown", () => {
       if (document.activeElement === fldTempo) { onTempo(); fldTempo.blur(); }
       else if (document.activeElement === fldDecay) { onDecay(); fldDecay.blur(); }
-      else if (document.activeElement === fldPlay) { onPlayBpm(); fldPlay.blur(); }
     }, true);
     $("discard-yes").addEventListener("click", () => ipcRenderer.send("rcy-exit", hasSaved ? 0 : 3, runReport()));
     $("discard-no").addEventListener("click", () => { dialog.hidden = true; $("discard-no").blur(); });
@@ -2754,6 +2739,7 @@
       }
       pyramid = f32.map(buildPyramid);
       srcF32 = f32; srcI16 = i16; srcPyramid = pyramid; srcN = N;
+      recordedBpm = init.bpm;
       applySnapshot({ b: init.boundaries, s: init.slices, bpm: init.bpm, decay: init.decay, o: init.order });
       history = [snapshot()];
       hpos = 0;
@@ -2869,15 +2855,13 @@
   </div>
   <div class="group">
     <label for="bpm">tempo</label>
-    <input id="bpm" type="number" step="any" min="0" tabindex="-1" title="Beats per minute saved with the kit; the audio is not changed">
+    <input id="bpm" type="number" step="any" min="0" tabindex="-1" title="The kit's tempo: what you hear and what its MIDI file plays at. Below the break's own tempo is slower, above is faster; M switches same pitch and pitch follows">
     <label for="bpm">bpm</label>
     <label for="decay">decay</label>
     <input id="decay" type="number" step="1" min="0" max="10000" tabindex="-1" title="Each slice sounds this many milliseconds, then fades out; 0 plays it whole. Saved with the kit and printed into its slices">
     <label for="decay">ms</label>
   </div>
   <div class="group">
-    <label for="play-bpm">play at</label>
-    <input id="play-bpm" type="number" step="any" min="0" tabindex="-1" title="Tempo to hear the slices at; empty is the kit's tempo. Not saved">
     <select id="play-mode" tabindex="-1" title="M switches. Time: each slice keeps its pitch and starts on the play tempo's grid. Pitch: the slices are resampled, so pitch follows tempo">
       <option value="time">same pitch</option><option value="pitch">pitch follows</option>
     </select>
@@ -2897,7 +2881,7 @@
 </div>
 <div id="task" hidden><span id="task-text"></span><span id="expect"></span></div>
 <div id="area"><canvas id="wave"></canvas><canvas id="over"></canvas></div>
-<div id="hint">Click the strip to hear a slice, the waveform to place the cursor · drag a line to move it · drag a slice's number to reorder, ⌘C ⌘V ⌘D ⌘X copy, paste, duplicate, cut it · double-click the waveform to add a cut, double-click a cut to remove it · scroll or = and − to zoom, F for the whole file · drag across the waveform, then Shift-L sets L and R · Space plays from the click, Shift-Space the loop from L, at the play tempo; M switches same pitch and pitch follows · Save writes edits · Close when done</div>
+<div id="hint">Click the strip to hear a slice, the waveform to place the cursor · drag a line to move it · drag a slice's number to reorder, ⌘C ⌘V ⌘D ⌘X copy, paste, duplicate, cut it · double-click the waveform to add a cut, double-click a cut to remove it · scroll or = and − to zoom, F for the whole file · drag across the waveform, then Shift-L sets L and R · Space plays from the click, Shift-Space the loop from L, at the tempo typed; M switches same pitch and pitch follows · Save writes edits · Close when done</div>
 <div id="status"><span id="status-readout">Loading…</span><span id="status-msg"></span></div>
 <div id="discard-confirm" hidden><div id="discard-box">
   <p>The slices have unsaved edits. Close and discard them?</p>

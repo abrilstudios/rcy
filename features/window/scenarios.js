@@ -807,12 +807,12 @@ const scenarios = {
     assert.deepEqual(m.boundaries, a.boundaries.slice(2, 7));
     acceptedByExport(out);
   },
-  "25 decay is an undoable edit printed into the slices; play tempo and mode change only what is heard": async () => {
+  "25 decay is printed into the slices; the tempo typed is the tempo heard, same pitch or pitched": async () => {
     const out = path.join(scratch, "decayed.rcy.json"), a = read(amenManifest);
     const w = await open(amenManifest, out);
     const typeIn = async (id, text) => { await w.page.locator(id).fill(text); await w.page.keyboard.press("Enter"); };
     let s = await w.state();
-    assert.equal(s.decay, 0); assert.equal(s.playBpm, s.bpm); assert.equal(s.playMode, "time");
+    assert.equal(s.decay, 0); assert.equal(s.playRate, 1); assert.equal(s.playMode, "time");
     // a run of decay changes is one undo step
     await typeIn("#decay", "50");
     await typeIn("#decay", "60");
@@ -826,27 +826,30 @@ const scenarios = {
     // out of range is refused and changes nothing
     await typeIn("#decay", "20000");
     assert.equal((await w.state()).decay, 60);
-    // the play tempo and mode are not edits
-    await typeIn("#play-bpm", "70");
+    // what a person types in the tempo control is what they hear
+    await typeIn("#bpm", "40");
     s = await w.state();
-    assert.equal(s.playBpm, 70); assert.equal(s.bpm, a.bpm, "the kit's tempo is unchanged");
-    await w.page.keyboard.press("m");
-    assert.equal((await w.state()).playMode, "pitch");
+    assert.equal(s.bpm, 40);
+    near(s.playRate, 40 / a.bpm, 1e-9, "the tempo typed is the tempo heard");
     await w.page.keyboard.press("Shift+Space");
-    assert.equal((await w.state()).playing, true, "the loop plays at the play tempo, pitched");
+    assert.equal((await w.state()).playing, true, "the loop plays slow, same pitch");
     await w.page.keyboard.press("m");
     s = await w.state();
-    assert.equal(s.playMode, "time"); assert.equal(s.playing, true, "the loop plays on in the new mode");
+    assert.equal(s.playMode, "pitch"); assert.equal(s.playing, true, "the loop plays on, pitched down");
+    await typeIn("#bpm", "170");
+    s = await w.state();
+    near(s.playRate, 170 / a.bpm, 1e-9, "fast"); assert.equal(s.playing, true, "the loop plays on at the new tempo");
+    await w.page.keyboard.press("m");
+    assert.equal((await w.state()).playMode, "time");
     await w.page.keyboard.press("Space");
     assert.equal((await w.state()).playing, false);
     await w.page.keyboard.press("2");
     assert.equal((await w.state()).playing, true, "a slice auditions with the decay");
-    await typeIn("#play-bpm", "1000");
-    assert.equal((await w.state()).playBpm, 70, "a play tempo past four times the kit's is refused");
-    await typeIn("#play-bpm", "");
+    // back at the tempo as read, the audio plays as recorded
+    await typeIn("#bpm", String(Number(a.bpm.toFixed(2))));
     s = await w.state();
-    assert.equal(s.playBpm, s.bpm, "empty is the kit's tempo");
-    assert.equal(s.dirty, true, "only the decay is unsaved");
+    assert.equal(s.bpm, a.bpm, "typing the tempo as read back removes the run and restores it exactly"); assert.equal(s.playRate, 1);
+    assert.equal(s.dirty, true, "the decay is unsaved");
     // Save writes decay_ms; rcy-export prints it into each slice
     await w.page.keyboard.press("Meta+s");
     await waitSaved(w);

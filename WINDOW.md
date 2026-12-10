@@ -49,8 +49,8 @@ described by `rcy-sdk/README.md` with SHA-256
 | `ORDER_MAX_SLOTS` | 256 slots | parameter | Longest order paste and duplicate build (W25); it bounds the audio the window lays out. A manifest's own longer order is read as it is. |
 | `BEATS_PER_MEASURE` | 4 | invariant | Every source is treated as 4/4, as rcy-export treats it (SPEC.md); Split by Measures counts the loop's measures with it (W11). |
 | `MAX_DECAY_MS` | 10000 ms | parameter | The largest decay accepted (W29), rcy-export's bound (SPEC.md `MAX_DECAY_MS`). |
-| `MIN_PLAY_RATIO` | 0.25 | parameter | The lowest play tempo accepted is this times the kit's tempo (W30); slower than any break is auditioned at. |
-| `MAX_PLAY_RATIO` | 4 | parameter | The highest play tempo accepted is this times the kit's tempo (W30); it bounds the audio a rendered loop holds. |
+| `MIN_PLAY_RATIO` | 0.25 | parameter | Audition is never slower than this times the recorded speed (W30); slower than any break is auditioned at. |
+| `MAX_PLAY_RATIO` | 4 | parameter | Audition is never faster than this times the recorded speed (W30); it bounds the audio a rendered loop holds. |
 | `TEMPO_DECIMALS` | 2 decimal places | default | The tempo control shows the tempo rounded to this many places. Display only: the stored tempo is not rounded. Two places is what `rcy-export` prints (SPEC.md R18); the two need not match. |
 
 ## Launch
@@ -248,8 +248,9 @@ slices, tempo and decay as read, and the window then has no unsaved edit.
 **W24. Tempo.** The tempo is the `bpm` the saved manifest will hold: the
 manifest's value at launch, then whatever `--bpm` or the `bpm` control last
 set. `rcy-export --from-manifest` takes it from the manifest (SPEC.md R21)
-and writes it to the kit's MIDI file (R15). Changing it changes no boundary,
-no slice and nothing about audition (W18).
+and writes it to the kit's MIDI file (R15). Changing it changes no boundary
+and no slice; it changes what is heard (W30), so the person hears the kit as
+its MIDI file will play it.
 
 The `bpm` control shows the tempo rounded to `TEMPO_DECIMALS` places, without
 trailing zeros (`165.5`, `137.72`). Its `step` attribute is `any`, so one
@@ -408,21 +409,22 @@ follows another, with no other edit, undo or redo between them, replaces it,
 so a run of changes is one undo step, and a run that comes back to the decay
 it started from is removed. A loop that is playing goes on with the new decay.
 
-**W30. Play tempo and mode.** The play tempo is the tempo audition is heard
-at: the kit's tempo (W24) while the `play-bpm` control is empty, otherwise
-its number, which must be in the `--bpm` form (W20) and from
-`MIN_PLAY_RATIO` to `MAX_PLAY_RATIO` times the kit's tempo; other text is
-refused as in W29. The play ratio `r` is the play tempo over the kit's
-tempo. The play mode is `time` or `pitch`, set by the `play-mode` control or
-the `m` key. Neither is an edit, neither is saved, and a change is logged as
-a "play-at" event. A loop that is playing goes on from where it is.
+**W30. Tempo heard and mode.** Audition is heard at the tempo (W24). The
+tempo as read at launch is the one at which the audio plays as recorded; the
+play ratio `r` is the tempo over that tempo, held within `MIN_PLAY_RATIO` to
+`MAX_PLAY_RATIO` (the status line says when it is held). So a tempo below
+the one read is slower and one above is faster, and typing a tempo is enough
+to hear it. The play mode is `time` or `pitch`, set by the `play-mode` control
+or the `m` key; it is not an edit, is not saved, and a change is logged as a
+"play-at" event. A loop that is playing goes on from where it is after a
+change of tempo, mode or decay, and after an undo or redo.
 
 - In `pitch` mode every sound is resampled by `r`, as a sampler plays a kit
-  faster or slower: pitch rises with the play tempo.
+  faster or slower: pitch rises with the tempo.
 - In `time` mode every slice keeps its pitch. A single slice plays as W18
   says. Space and Shift-Space play the audio as a sampler plays the kit's
-  MIDI file at the play tempo: each slot of the loop, and the unsliced audio
-  outside the region, starts at its place on the play tempo's grid (its
+  MIDI file at the tempo: each slot of the loop, and the unsliced audio
+  outside the region, starts at its place on the tempo's grid (its
   distance from the start of what plays, divided by `r`) and sounds until its
   decay or the next slot's start, whichever is first. Slow, a gap of silence
   follows each slot; fast, each slot is cut short.
@@ -486,9 +488,9 @@ anything.
 Every key in this document, including Save, Close, Undo and Redo, acts when
 its `keydown` event reaches the page, whichever element has focus, except
 that Left and Right belong to the sensitivity control while it has focus, and
-that every key pressed without Cmd or Ctrl belongs to the `bpm`, `decay` or
-`play-bpm` control while it has focus. There, Enter applies the typed value
-(W24, W29, W30) and Escape restores the shown value, and both release focus;
+that every key pressed without Cmd or Ctrl belongs to the `bpm` or `decay`
+control while it has focus. There, Enter applies the typed value
+(W24, W29) and Escape restores the shown value, and both release focus;
 a press in the plot applies the typed value and releases focus. Save and
 Close, by key or by button, apply the typed value first and do not act if it
 is refused. Undo and Redo discard the
@@ -513,7 +515,6 @@ These are HTML elements with these ids, visible in the window:
 | `sensitivity` | `input type="range"` | `min` 0, `max` 99, step 1; initial `DEFAULT_SENSITIVITY` |
 | `bpm` | `input type="number"` | The tempo in beats per minute (W24); typed, or stepped with the element's own arrows |
 | `decay` | `input type="number"` | The decay in milliseconds (W29) |
-| `play-bpm` | `input type="number"` | The play tempo (W30); empty, showing the kit's tempo as its placeholder, means the kit's tempo |
 | `play-mode` | `select` | Option values `time` (labelled "same pitch") and `pitch` (labelled "pitch follows") (W30); initial `time` |
 | `status` | any | The status line (W16) |
 | `add-cut` | button | Adds a cut at the cursor (W09) and selects it. Disabled while there is no cursor or a cut can't be added there. |
@@ -539,7 +540,7 @@ an addition.
 when a new sound replaces the current one. A slice plays exactly its frames,
 up to its decay (W29), ending with the tail fade (`TAIL_FADE_MS`,
 `TAIL_FADE_POWER`); in pitch mode it is resampled by the play ratio (W30).
-With the play tempo at the kit's tempo and no decay, everything plays at the
+With the tempo as read and no decay, everything plays at the
 source's own rate as recorded. No time-stretch and no fade-in.
 
 ## State for a driver
@@ -566,7 +567,7 @@ at any time after load:
   playing: boolean,
   bpm: number,               // the applied tempo (W24); text still being typed in the control is not in it
   decay: number,             // the applied decay in milliseconds (W29); 0 is none
-  playBpm: number,           // the play tempo (W30); the kit's tempo when the control is empty
+  playRate: number,          // the play ratio r (W30); 1 plays the audio as recorded
   playMode: "time" | "pitch",  // W30
   dirty: boolean,            // an unsaved edit exists
 }
