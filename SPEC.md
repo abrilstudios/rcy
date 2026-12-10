@@ -14,9 +14,9 @@ not reimplement it.
 
 This document is written against rcy-sdk 0.1.0, the file
 `rcy-sdk/dist/rcy-sdk.js` with SHA-256
-`09bd1d3fb303b8d6e1028956cab71af3b933e99867a673830d058250501d81cd`,
+`e085372bdf8300d42011b56add3432da47402a9ad9cd6e936c48f66021e66874`,
 described by `rcy-sdk/README.md` with SHA-256
-`a8e6ef80d5863c90719cd1b16dbecaa2a38c610232e3dcf2f11c3b917ac05dd5`.
+`32e035c08ab6ef72921b87377481eb931b000813a9d5b195583461ac4eac5a60`.
 
 Each requirement carries an identifier (`R01`, `R02`, ...). A scenario under
 `features/` is tagged with the identifiers it checks, and `bin/check-coverage`
@@ -49,6 +49,10 @@ fails when an identifier has no scenario.
 | `DEFAULT_RESOLUTION` | 4 slices per measure | default | One slice per quarter note. |
 | `DEFAULT_BUFFER_MS` | 0 ms | default | A kit's files are exactly its slices unless the command line or the manifest states a buffer. |
 | `MAX_BUFFER_MS` | 1000 ms | parameter | The largest buffer accepted; longer than a drum hit's attack or tail needs. |
+| `DEFAULT_DECAY_MS` | 0 ms | default | Every slice sounds whole unless the command line or the manifest states a decay. |
+| `MAX_DECAY_MS` | 10000 ms | parameter | The largest decay accepted; longer than any slice of a break. |
+| `DEFAULT_DECAY_MODE` | `recycle` | default | How the decay shapes each slice unless the command line or the manifest states a mode. |
+| `MIN_RECYCLE_DECAY_MS` | 27 ms | parameter | The shortest recycle decay accepted: ReCycle's Envelope Decay minimum (ReCycle 2 Operation Manual p. 63). |
 | `MIDI_DIVISION` | 960 ticks per quarter note | default | The value written by the implementation this specification was derived from; kept so existing MIDI files and new ones share a grid. |
 | `MIDI_VELOCITY` | 100 | default | Note-on velocity for every slice. |
 | `MANIFEST_VERSION` | `rcySdk.MANIFEST_VERSION` (1) | invariant | The schema the SDK writes and the only one the program reads. |
@@ -59,6 +63,7 @@ fails when an identifier has no scenario.
 rcy-export (--input WAV | --preset ID | --from-manifest FILE)
            [--out DIR] [--measures M] [--resolution R]
            [--sfz-dialect {files,offsets}] [--exs] [--buffer-ms N]
+           [--decay-ms N] [--decay-mode {recycle,tinnitus}]
 ```
 
 Short forms: `-i`, `-p`, `-f`, `-o`, `-m`, `-r`.
@@ -208,11 +213,39 @@ the values `rcySdk.slicePoints` returns. The buffer changes the slice files,
 the `files` SFZ, the EXS zones and one manifest member. Boundaries, keys and
 the MIDI file are the same at every buffer.
 
+**R26. Decay.** A decay shapes the level of every slice, in one of two
+modes. `recycle` is ReCycle's Envelope Decay (ReCycle 2 Operation Manual
+p. 63): from a slice's first frame its level falls to silence at the decay, so
+a shorter decay gives a tighter hit. `tinnitus` fades the last part of each
+slice to zero at its end and leaves the rest untouched, so a click, a
+following hit or a ride's wash at the end of a slice is not heard.
+`--decay-ms N` is a whole number of milliseconds from 0 to `MAX_DECAY_MS`,
+and `--decay-mode` is `recycle` or `tinnitus`; any other value is a
+command-line error (R01). The kit's decay is the command line's value;
+without one, the `decay_ms` of the manifest read by `--from-manifest`;
+without that, `DEFAULT_DECAY_MS`. The kit's mode is found the same way from
+`--decay-mode`, `decay_mode` and `DEFAULT_DECAY_MODE`. A `recycle` decay above
+0 and below `MIN_RECYCLE_DECAY_MS` is refused: `rcy-export` prints
+`error: a recycle decay must be 0 or from 27 to 10000 ms, got <ms>`, writes
+nothing and exits 2. With `D = rcySdk.bufferFrames(ms, SAMPLE_RATE)`, every
+sample of the file of a slice from source frame `s` up to `e`, at source frame
+`f`, is multiplied by `rcySdk.decayGain(f - s, e - s, D, mode)` and rounded to
+the nearest integer, halves toward positive infinity. So in `recycle` mode the
+gain is `(1 - (f - s)/D)^2` falling to 0 at `D` frames after the slice's start,
+and 0 from there to the end of its file; in `tinnitus` mode the gain is 1
+until the last `min(D, e - s)` frames of the slice, falls as the cube of the
+frames left over that length to 0 at `e`, and is 0 in the buffer after the
+slice. Buffer frames before the slice are unchanged. A decay of 0 changes
+nothing. The files keep their length: the decay changes the slice files'
+samples and two manifest members, and the EXS zones, the SFZ files and the
+MIDI file are the same at every decay. The `offsets` SFZ addresses the
+source, so a sampler reading it hears no decay.
+
 **R12. Slice files.** One WAV per slice, named by the slice's file name. Each
 has the source's channel count, `SAMPLE_RATE`, `SAMPLE_WIDTH`, and exactly the
 frames R25 gives the file (with no buffer, the slice's frames), byte for byte
 as they are in the source. No fade, gain change
-or dither is applied. The file's bytes are `rcySdk.encodeWav` of those frames.
+or dither is applied, except the decay of R26. The file's bytes are `rcySdk.encodeWav` of those frames.
 
 **R13. `<stem>.sfz`, dialect `files`.** The file's text is
 `rcySdk.sfzText(kit, "files", N)`: one line per slice naming the slice's file and
@@ -249,7 +282,8 @@ is `rcySdk.manifestText` of the kit. The kit is the README's `Manifest`
 value: `source` by R17, `sampleRate` `SAMPLE_RATE`, `channels` the source's
 channel count, `bpm` the tempo, `measures` the measure count, `boundaries`,
 `bufferMs` the kit's buffer, and for each slice its `key`, `file` and `role`.
-The manifest has a `buffer_ms` member only when the buffer is above 0. R13 and R14 pass the same
+The manifest has a `buffer_ms` member only when the buffer is above 0, and
+`decayMs` and `decayMode` the kit's decay and mode (R26), so `decay_mode` and `decay_ms` members only when the decay is above 0. R13 and R14 pass the same
 value. The manifest records `MANIFEST_VERSION`.
 
 **R17. The `source` member.** It is the path of the source relative to the
@@ -305,7 +339,7 @@ own directory. `--measures` and `--resolution` are ignored. `--exs` applies as
 it does when cutting from audio. A relative
 `source` is resolved against the manifest's directory.
 
-**R21.** The rebuilt kit takes its buffer by R25, and `bpm`, `measures`, `region`, `boundaries` and
+**R21.** The rebuilt kit takes its buffer by R25, its decay and its decay mode by R26, and `bpm`, `measures`, `region`, `boundaries` and
 each slice's `key`, `file` and `role` from the manifest. Each slice's `start`
 and `end` are taken from `boundaries`; the values stored in the slice objects
 are ignored on read, may be absent, and are rewritten on write. A slice object
@@ -348,6 +382,8 @@ The literals `NaN`, `Infinity` and `-Infinity` make the file invalid JSON.
 | `channels` not 1 or 2 | `channels must be 1 or 2, got <value>` |
 | `bpm` <= 0 | `bpm must be a positive number, got <value>` |
 | `buffer_ms` present and not an integer from 0 to `MAX_BUFFER_MS` | `buffer_ms must be an integer from 0 to 1000, got <value>` |
+| `decay_ms` present and not an integer from 0 to `MAX_DECAY_MS` | `decay_ms must be an integer from 0 to 10000, got <value>` |
+| `decay_mode` present and not `"recycle"` or `"tinnitus"` | `decay_mode must be "recycle" or "tinnitus", got <value>` |
 | `measures` < 1 | `measures must be >= 1, got <value>` |
 | Region start < 0 | `region start must be >= 0, got <value>` |
 | Fewer than 2 boundaries | `boundaries must hold at least the region start and end` |

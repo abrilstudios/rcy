@@ -244,6 +244,13 @@ const MANIFEST_VERSION = 1;
      
                     
      
+                                                                        
+                                                                                
+     
+                   
+                                                                 
+                        
+     
                                                                             
                                                                              
                                            
@@ -251,9 +258,36 @@ const MANIFEST_VERSION = 1;
                    
  
 
+/**
+ * "recycle": from a slice's first frame its level falls to silence at the
+ * decay (ReCycle's Envelope Decay). "tinnitus": the last decay frames of a
+ * slice fade to zero at its end; the rest is untouched.
+ */
+                                               
+
 /** The whole number of frames nearest `ms` milliseconds at `sampleRate`. */
 function bufferFrames(ms        , sampleRate        )         {
   return Math.round(ms * sampleRate / 1000);
+}
+
+/**
+ * The gain of the frame `k` frames after the first frame of a slice
+ * `sliceFrames` long, under a decay of `decayFrames` frames.
+ * "recycle": (1 - k/decayFrames)^2, falling from 1 at the slice's first frame
+ * to 0 at `decayFrames`, and 0 from there on.
+ * "tinnitus": 1 until the last min(decayFrames, sliceFrames) frames of the
+ * slice, then (r/f)^3 where r is the frames left to the slice's end and f that
+ * fade length; 0 from the slice's end on.
+ * Frames before the slice (k < 0) have gain 1, and a `decayFrames` of 0 gives
+ * 1 everywhere.
+ */
+function decayGain(k        , sliceFrames        , decayFrames        , mode           )         {
+  if (decayFrames <= 0 || k < 0) return 1;
+  if (mode === "recycle") return k >= decayFrames ? 0 : Math.pow(1 - k / decayFrames, 2);
+  if (k >= sliceFrames) return 0;
+  const f = Math.min(decayFrames, sliceFrames);
+  const r = sliceFrames - k;
+  return r >= f ? 1 : Math.pow(r / f, 3);
 }
 
 /**
@@ -300,6 +334,7 @@ function manifestText(m          )         {
     `  "bpm": ${shortestWithPoint(m.bpm)},`,
     `  "measures": ${m.measures},`,
     ...((m.bufferMs ?? 0) > 0 ? [`  "buffer_ms": ${m.bufferMs},`] : []),
+    ...((m.decayMs ?? 0) > 0 ? [`  "decay_mode": ${jsonString(m.decayMode ?? "recycle")},`, `  "decay_ms": ${m.decayMs},`] : []),
     '  "region": {',
     `    "start": ${b[0]},`,
     `    "end": ${b[b.length - 1]}`,
@@ -343,7 +378,7 @@ function sfzText(m          , dialect                     , sourceFrames        
     return s.role === "" ? line : `${line} // ${s.role}`;
   }).join("\n");
 }
-return { MANIFEST_VERSION, bufferFrames, slicePoints, jsonString, manifestText, sfzText };
+return { MANIFEST_VERSION, bufferFrames, decayGain, slicePoints, jsonString, manifestText, sfzText };
 })();
 const m_exs = (() => {
 // Logic Pro Sampler instrument (.exs), little-endian block layout: one zone

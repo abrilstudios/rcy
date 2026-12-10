@@ -36,6 +36,14 @@
   const DEFAULT_BUFFER_MS = 0;
   /** milliseconds. Parameter bound: the largest --buffer-ms accepted; longer than any drum hit's attack or tail needs. */
   const MAX_BUFFER_MS = 1000;
+  /** milliseconds. Default: the decay when neither the command line nor the manifest states one. 0 keeps every slice whole. */
+  const DEFAULT_DECAY_MS = 0;
+  /** Default: how the decay shapes each slice when neither the command line nor the manifest states a mode (R26). */
+  const DEFAULT_DECAY_MODE = "recycle";
+  /** milliseconds. Parameter bound: the shortest recycle decay accepted, ReCycle's Envelope Decay minimum (Operation Manual p. 63). */
+  const MIN_RECYCLE_DECAY_MS = 27;
+  /** milliseconds. Parameter bound: the largest --decay-ms accepted; longer than any slice of a break. */
+  const MAX_DECAY_MS = 10000;
   // MANIFEST_VERSION is rcySdk.MANIFEST_VERSION and is used from there.
 
   // ---- Errors ----
@@ -59,7 +67,7 @@
   }
 
   const USAGE =
-    "usage: rcy-export (--input WAV | --preset ID | --from-manifest FILE) [--out DIR] [--measures M] [--resolution R] [--sfz-dialect {files,offsets}] [--exs] [--buffer-ms N]";
+    "usage: rcy-export (--input WAV | --preset ID | --from-manifest FILE) [--out DIR] [--measures M] [--resolution R] [--sfz-dialect {files,offsets}] [--exs] [--buffer-ms N] [--decay-ms N] [--decay-mode {recycle,tinnitus}]";
 
   // ---- Helpers ----
 
@@ -178,7 +186,8 @@
   /**
    * @typedef {{
    *   input?: string, preset?: string, fromManifest?: string, out?: string,
-   *   measures?: bigint, resolution?: bigint, dialect: "files" | "offsets", exs: boolean
+   *   measures?: bigint, resolution?: bigint, dialect: "files" | "offsets", exs: boolean,
+   *   bufferMs?: number, decayMs?: number, decayMode?: "recycle" | "tinnitus"
    * }} Options
    */
 
@@ -216,6 +225,8 @@
       "-r": "resolution",
       "--sfz-dialect": "dialect",
       "--buffer-ms": "bufferMs",
+      "--decay-ms": "decayMs",
+      "--decay-mode": "decayMode",
     };
     /** @type {Record<string, string>} */
     const raw = {};
@@ -289,6 +300,19 @@
       }
       opts.bufferMs = Number(raw.bufferMs);
     }
+    if (Object.hasOwn(raw, "decayMs")) {
+      if (!/^[0-9]+$/.test(raw.decayMs) || Number(raw.decayMs) > MAX_DECAY_MS) {
+        throw new UsageError(`argument --decay-ms: expected a whole number from 0 to ${MAX_DECAY_MS}, got '${raw.decayMs}'`);
+      }
+      opts.decayMs = Number(raw.decayMs);
+    }
+    if (Object.hasOwn(raw, "decayMode")) {
+      const dm = raw.decayMode;
+      if (dm !== "recycle" && dm !== "tinnitus") {
+        throw new UsageError(`argument --decay-mode: invalid choice: '${dm}' (choose from 'recycle', 'tinnitus')`);
+      }
+      opts.decayMode = dm;
+    }
     return opts;
   }
 
@@ -340,7 +364,7 @@
    *   srcAbs: string, wav: Wav, outAbs: string, stem: string,
    *   bpm: number, measures: number, boundaries: number[],
    *   slices: {key: number, file: string, role: string}[],
-   *   bufferMs?: number, order?: number[] | null
+   *   bufferMs?: number, decayMs?: number, decayMode?: "recycle" | "tinnitus", order?: number[] | null
    * }} KitPlan
    */
 
@@ -442,12 +466,18 @@
       boundaries: boundaries.slice(),
       slices: plan.slices.map((s) => ({ key: s.key, file: s.file, role: s.role })),
       bufferMs: plan.bufferMs,
+      decayMs: plan.decayMs,
+      decayMode: plan.decayMode,
       order: plan.order ?? undefined,
     };
+    // R26: the decay shapes each slice's file by rcySdk.decayGain in the kit's mode.
+    const decayFrames = rcySdk.bufferFrames(plan.decayMs ?? 0, SAMPLE_RATE);
+    const decayMode = plan.decayMode ?? DEFAULT_DECAY_MODE;
 
     const sliceFiles = plan.slices.map((s, idx) => {
       const points = rcySdk.slicePoints(kit, idx, wav.frames);
-      const data = wav.data.subarray(points.fileStart * wav.blockAlign, points.fileEnd * wav.blockAlign);
+      let data = wav.data.subarray(points.fileStart * wav.blockAlign, points.fileEnd * wav.blockAlign);
+      if (decayFrames > 0) data = decayed(data, wav.channels, points.fileStart - boundaries[idx], boundaries[idx + 1] - boundaries[idx], decayFrames, decayMode);
       const bytes = rcySdk.encodeWav({ channels: wav.channels, sampleRate: SAMPLE_RATE, bitsPerSample: SAMPLE_WIDTH, data });
       return { file: s.file, key: s.key, bytes, points };
     });
@@ -511,6 +541,33 @@
       manifest,
       sliceCount: plan.slices.length,
     };
+  }
+
+  /**
+   * R26: a copy of 16-bit interleaved frames with each frame multiplied by
+   * rcySdk.decayGain of its distance from the slice's first frame, rounded by
+   * Math.round (halves toward positive infinity). Frames at gain 1 are unchanged.
+   * @param {Uint8Array} data
+   * @param {number} channels
+   * @param {number} k0 frames from the slice's first frame to the data's first frame (<= 0)
+   * @param {number} sliceFrames the slice's length in frames
+   * @param {number} decayFrames
+   * @param {"recycle" | "tinnitus"} mode
+   * @returns {Uint8Array}
+   */
+  function decayed(data, channels, k0, sliceFrames, decayFrames, mode) {
+    const out = new Uint8Array(data);
+    const view = new DataView(out.buffer, out.byteOffset, out.byteLength);
+    const frames = out.byteLength / (2 * channels);
+    for (let j = 0; j < frames; j++) {
+      const g = rcySdk.decayGain(k0 + j, sliceFrames, decayFrames, mode);
+      if (g === 1) continue;
+      for (let c = 0; c < channels; c++) {
+        const at = (j * channels + c) * 2;
+        view.setInt16(at, Math.round(view.getInt16(at, true) * g), true);
+      }
+    }
+    return out;
   }
 
   /**
@@ -712,6 +769,14 @@
     if (bufferMs !== undefined && (!isInteger(bufferMs) || bufferMs < 0 || bufferMs > MAX_BUFFER_MS)) {
       throw new Refusal(`buffer_ms must be an integer from 0 to ${MAX_BUFFER_MS}, got ${compactJson(bufferMs)}`);
     }
+    const decayMs = get("decay_ms");
+    if (decayMs !== undefined && (!isInteger(decayMs) || decayMs < 0 || decayMs > MAX_DECAY_MS)) {
+      throw new Refusal(`decay_ms must be an integer from 0 to ${MAX_DECAY_MS}, got ${compactJson(decayMs)}`);
+    }
+    const decayMode = get("decay_mode");
+    if (decayMode !== undefined && decayMode !== "recycle" && decayMode !== "tinnitus") {
+      throw new Refusal(`decay_mode must be "recycle" or "tinnitus", got ${compactJson(decayMode)}`);
+    }
     if (measures < 1) throw new Refusal(`measures must be >= 1, got ${compactJson(measures)}`);
     if (start < 0) throw new Refusal(`region start must be >= 0, got ${compactJson(start)}`);
     if (b < 2) throw new Refusal("boundaries must hold at least the region start and end");
@@ -784,6 +849,8 @@
       boundaries: boundaries.slice(),
       slices: slices.map((s) => ({ key: s.key, file: s.file, role: Object.hasOwn(s, "role") ? s.role : "" })),
       bufferMs,
+      decayMs,
+      decayMode,
       order,
     };
     checkNoOverwrite(plan);
@@ -813,6 +880,12 @@
         opts.input !== undefined ? modeInput(opts) : opts.preset !== undefined ? modePreset(opts) : modeManifest(opts);
       // The command line's buffer wins over the manifest's, which wins over the default.
       plan.bufferMs = opts.bufferMs ?? plan.bufferMs ?? DEFAULT_BUFFER_MS;
+      // The same order for the decay (R26).
+      plan.decayMs = opts.decayMs ?? plan.decayMs ?? DEFAULT_DECAY_MS;
+      plan.decayMode = opts.decayMode ?? plan.decayMode ?? DEFAULT_DECAY_MODE;
+      if (plan.decayMode === "recycle" && plan.decayMs > 0 && plan.decayMs < MIN_RECYCLE_DECAY_MS) {
+        throw new Refusal(`a recycle decay must be 0 or from ${MIN_RECYCLE_DECAY_MS} to ${MAX_DECAY_MS} ms, got ${plan.decayMs}`);
+      }
       const outputs = buildOutputs(plan, opts.dialect, opts.exs);
       writeOutputs(plan.outAbs, outputs);
       const lines = [

@@ -32,6 +32,7 @@ jobs:
         env:
           RCY_PRESETS: ${{ github.workspace }}/presets
         run: |
-          node export/rcy-export --preset amen_classic --out "$RUNNER_TEMP/amen" --exs --buffer-ms 20
+          node export/rcy-export --preset amen_classic --out "$RUNNER_TEMP/amen" --exs --buffer-ms 20 --decay-ms 80
+          grep -q '"decay_ms": 80' "$RUNNER_TEMP/amen/amen.rcy.json"
           test -s "$RUNNER_TEMP/amen/016.wav"
           test -s "$RUNNER_TEMP/amen/amen.rcy.json"

@@ -13,9 +13,9 @@ a function for something this document asks for, the program calls it.
 
 This document is written against rcy-sdk 0.1.0, the file
 `rcy-sdk/dist/rcy-sdk.js` with SHA-256
-`09bd1d3fb303b8d6e1028956cab71af3b933e99867a673830d058250501d81cd`,
+`e085372bdf8300d42011b56add3432da47402a9ad9cd6e936c48f66021e66874`,
 described by `rcy-sdk/README.md` with SHA-256
-`a8e6ef80d5863c90719cd1b16dbecaa2a38c610232e3dcf2f11c3b917ac05dd5`.
+`32e035c08ab6ef72921b87377481eb931b000813a9d5b195583461ac4eac5a60`.
 
 ## Terms
 
@@ -48,6 +48,12 @@ described by `rcy-sdk/README.md` with SHA-256
 | `AUDITION_KEYS` | `1234567890qwertyuiop` | default | Key `i` (0-based) in this string plays slice `i + 1`. |
 | `ORDER_MAX_SLOTS` | 256 slots | parameter | Longest order paste and duplicate build (W25); it bounds the audio the window lays out. A manifest's own longer order is read as it is. |
 | `BEATS_PER_MEASURE` | 4 | invariant | Every source is treated as 4/4, as rcy-export treats it (SPEC.md); Split by Measures counts the loop's measures with it (W11). |
+| `MAX_DECAY_MS` | 10000 ms | parameter | The largest decay accepted (W29), rcy-export's bound (SPEC.md `MAX_DECAY_MS`). |
+| `MIN_RECYCLE_DECAY_MS` | 27 ms | parameter | The shortest recycle decay accepted (W29), rcy-export's bound (SPEC.md `MIN_RECYCLE_DECAY_MS`). |
+| `DECAY_SLIDER_MAX_MS` | 2000 ms | default | The recycle decay at the slider's last step before ∞ (W29); longer decays are typed. |
+| `DECAY_SLIDER_STEP_MS` | 5 ms | default | The tinnitus decay slider's step (W29). |
+| `MIN_PLAY_RATIO` | 0.25 | parameter | Audition is never slower than this times the recorded speed (W30); slower than any break is auditioned at. |
+| `MAX_PLAY_RATIO` | 4 | parameter | Audition is never faster than this times the recorded speed (W30); it bounds the audio a rendered loop holds. |
 | `TEMPO_DECIMALS` | 2 decimal places | default | The tempo control shows the tempo rounded to this many places. Display only: the stored tempo is not rounded. Two places is what `rcy-export` prints (SPEC.md R18); the two need not match. |
 
 ## Launch
@@ -87,7 +93,11 @@ or changes no file:
    file `rcySdk.parseWav` accepts with 16 bits per sample;
 7. the last boundary is at most `N`;
 8. `bpm` is a finite number above 0 and `measures` is an integer of at least
-   1; `sample_rate` and `channels`, when present, equal the source's.
+   1; `sample_rate` and `channels`, when present, equal the source's;
+9. `decay_ms`, when present, is an integer from 0 to `MAX_DECAY_MS`;
+   `decay_mode`, when present, is `"recycle"` or `"tinnitus"`; and a recycle
+   `decay_ms` (`decay_mode` absent or `"recycle"`) is 0 or at least
+   `MIN_RECYCLE_DECAY_MS`.
 
 Paths are made absolute lexically; symbolic links are not resolved, here or
 in W04.
@@ -121,12 +131,13 @@ current count. Exit code 0 therefore means the declared end condition held.
 launch, whether saved or closed, the program writes `FILE` as JSON:
 `rcy_window_run` (1), `arguments`, `started_at`, `ended_at`, `duration_ms`,
 `exit_code`, `outcome`, `manifest`, `manifest_read` (boundaries, slices, bpm,
-measures as read), `opening` (boundaries, slices, bpm, view, selection and
+`decay_ms`, `decay_mode`, measures as read), `opening` (boundaries, slices, bpm, view, selection and
 control values once W20 is applied), `events` and `final` (boundaries, slices,
-bpm, and whether edits were unsaved). `events` lists, in order with `t_ms`
+bpm, `decay_ms`, `decay_mode`, and whether edits were unsaved). `events` lists, in order with `t_ms`
 since the page started, every edit (`kind` "edit", a description, the
 boundaries and `bpm` after it), undo, redo (each with the boundaries and `bpm`
-after it) and audition (`kind` "play", `from`, `to`) the person made.
+after it), audition (`kind` "play", `from`, `to`) and change of the play
+tempo or mode (`kind` "play-at", `bpm`, `mode`, W30) the person made.
 `opening`, `final` and each reorder, undo and redo event also hold `order`
 (W25); boundaries in the record are the manifest's, in source order, and a
 "play" event's `from` and `to` are frames of the audio as shown.
@@ -148,7 +159,8 @@ belongs to the export (SPEC.md R25).
 **W04. Save** is Cmd+S (Ctrl+S elsewhere) or the `Save` button. It writes the output file as the
 UTF-8 text `rcySdk.manifestText` returns for: `source`, the source's path
 relative to the output file's directory with `/` separators; `sampleRate`,
-`channels` and `measures` as read; and the current `bpm`, with the `boundaries`,
+`channels` and `measures` as read; the current `bpm`, decay and decay mode (W29, as
+`decayMs` and `decayMode`), with the `boundaries`,
 `slices` and `order` the loop keeps (W26). It also writes the run record (`--record`),
 clears the unsaved state, and keeps the window open so editing can continue. If the file can't be written,
 the status line says why and the edits stay unsaved. A save with no edit, writing in
@@ -162,22 +174,29 @@ ids `discard-yes` and `discard-no`; `discard-yes` exits (code 0 if saved earlier
 
 ## What the window changes
 
-**W06.** The window changes `boundaries`, `slices`, `bpm` and `order` and
-nothing else. Only W24 changes `bpm`. Moving a locator changes none of them while the
+**W06.** The window changes `boundaries`, `slices`, `bpm`, `decay_ms`,
+`decay_mode` and `order` and nothing else. Only W24 changes `bpm` and only W29 `decay_ms` and `decay_mode`. Moving a locator changes none of them while the
 window is open; at Save the locators decide which slices are written (W26).
 
 **W07. Default names.** The file names are *default* when slice `k`'s file is
 `k` as three decimal digits followed by `.wav`, for every slice.
 
 **W08. Move a cut.** Moving a cut changes that boundary only. A cut stays at
-least one frame from each neighbour. Every slice keeps its `key`, `file` and
+least one frame from each neighbour. A moved cut lands on a zero crossing of
+the source, a frame `f` where the sum of the channels at `f - 1` and at `f`
+differ in sign or either is 0: a drag puts it on the crossing nearest the
+pointer (the line shows that place while it moves), and an arrow key on the
+first crossing at or past the frames the key moves it, in the key's direction.
+When there is no crossing between the neighbours the cut goes where it was
+moved. Nothing turns this off. Every slice keeps its `key`, `file` and
 `role`.
 
 **W08a. The ends of the sliced region stay.** The first and last boundary
 are not moved or removed by any edit.
 
 **W09. Add.** Adding a cut at frame `f` strictly between two neighbouring
-boundaries splits that slice. The left part keeps the slice's `key`, `file`
+boundaries splits that slice. The cut goes on the zero crossing (W08) nearest
+`f` strictly inside the slice, or at `f` when the slice has none. The left part keeps the slice's `key`, `file`
 and `role`; the right part has the next key and the empty role; every later
 slice's key rises by one. If the names were default before the edit, all
 files are renamed by position (W07); otherwise the new slice's file is the
@@ -236,14 +255,15 @@ edit (a tempo change is one) in between, runs the split again before the control
 returns; the new result replaces the previous split as one undo step.
 
 **W13. Undo** is Cmd+Z and **redo** Shift+Cmd+Z (Ctrl elsewhere). Each move,
-add, remove, split and run of tempo changes (W24) is one step; a drag from press to release is one move. Undoing every step leaves the boundaries,
-slices and tempo as read, and the window then has no unsaved edit.
+add, remove, split, run of tempo changes (W24) and run of decay changes (W29) and change of decay mode is one step; a drag from press to release is one move. Undoing every step leaves the boundaries,
+slices, tempo, decay and decay mode as read, and the window then has no unsaved edit.
 
 **W24. Tempo.** The tempo is the `bpm` the saved manifest will hold: the
 manifest's value at launch, then whatever `--bpm` or the `bpm` control last
 set. `rcy-export --from-manifest` takes it from the manifest (SPEC.md R21)
-and writes it to the kit's MIDI file (R15). Changing it changes no boundary,
-no slice and nothing about audition (W18).
+and writes it to the kit's MIDI file (R15). Changing it changes no boundary
+and no slice; it changes what is heard (W30), so the person hears the kit as
+its MIDI file will play it.
 
 The `bpm` control shows the tempo rounded to `TEMPO_DECIMALS` places, without
 trailing zeros (`165.5`, `137.72`). Its `step` attribute is `any`, so one
@@ -385,6 +405,80 @@ key would exceed `LAST_KEY`.
 
 **W28. Clip to L and R.** The `clip` button trims the active sliced region to what lies between L and R (the same boundaries, slices and order that W26 keeps on Save), resets L and R to the clipped span, and fits the view to `[boundaries[0], boundaries[last]]`. It is one undoable edit and is disabled when L and R already cover every slice. Subsequent splits (W11, W12) and audition keys operate only on the clipped region.
 
+**W29. Decay.** The decay and its mode are the `decay_ms` and `decay_mode`
+the saved manifest will hold: the manifest's values at launch (0 and
+`recycle` when absent), then whatever the decay controls last set. With `D`
+the whole number of frames nearest the decay in milliseconds at the source's
+rate, every frame of a slice is heard multiplied by the gain rcy-export
+prints into the slice's file (SPEC.md R26), so what is heard is what is
+exported:
+
+- `recycle`: from the slice's first frame the gain is `(1 - k/D)^2`, `k`
+  frames into the slice, falling to 0 at `D` and 0 from there (ReCycle's
+  Envelope Decay). A shorter decay gives a tighter hit.
+- `tinnitus`: the gain is 1 until the last `min(D, slice length)` frames of
+  the slice, then falls as the cube of the frames left over that length to 0
+  at the slice's end.
+
+A decay of 0 means every slice sounds whole, in both modes. An audition of a
+slice (a strip click, an audition key) plays from its start, or from the
+click, with that gain, and in `recycle` mode stops at `slice start + D`; it
+ends with the tail fade. A click at or after that point plays nothing and the
+status line says why. Changing the decay or its mode changes no boundary,
+slice or order.
+
+The controls are the `decay-mode` select, the `decay-slider` and the `decay`
+field, which hold the same value. In `recycle` mode the field shows a decay of
+0 as `∞`; it takes `∞` (or empty) for 0, or a whole number from
+`MIN_RECYCLE_DECAY_MS` to `MAX_DECAY_MS`; the slider's steps 0 to 99 run from
+`MIN_RECYCLE_DECAY_MS` to `DECAY_SLIDER_MAX_MS` evenly on a log scale and its
+last step, 100, is ∞. In `tinnitus` mode the field takes empty for 0, or a
+whole number from 0 to `MAX_DECAY_MS`, and the slider runs from 0 in steps of
+`DECAY_SLIDER_STEP_MS`. Any other text is refused, the decay is unchanged,
+the field shows it again and the status line says why. Each mode keeps its
+own decay: choosing a mode gives back the decay it last had (0 the first
+time), and the choice is one edit. Each accepted decay change is an edit; a
+change that directly follows another in the same mode, with no other edit,
+undo or redo between them, replaces it, so a run of changes is one undo step,
+and a run that comes back to the decay it started from is removed. A loop
+that is playing goes on with the new decay.
+
+While the decay is above 0, each channel's plot draws the waveform at the
+level heard, `gain x sample`, in the waveform's colours, over the original
+waveform in a dim grey (`#3a434d`): the grey shows what the decay takes away.
+No line, curve or box is drawn for the decay.
+
+**W30. Tempo heard and mode.** Audition is heard at the tempo (W24). The
+tempo as read at launch is the one at which the audio plays as recorded; the
+play ratio `r` is the tempo over that tempo, held within `MIN_PLAY_RATIO` to
+`MAX_PLAY_RATIO` (the status line says when it is held). So a tempo below
+the one read is slower and one above is faster, and typing a tempo is enough
+to hear it. The play mode is `time` or `pitch`, set by the `play-mode` control
+or the `m` key; it is not an edit, is not saved, and a change is logged as a
+"play-at" event. A loop that is playing goes on from where it is after a
+change of tempo, mode or decay, and after an undo or redo.
+
+- In `pitch` mode every sound is resampled by `r`, as a sampler plays a kit
+  faster or slower: pitch rises with the tempo.
+- In `time` mode every slice keeps its pitch. A single slice plays as W18
+  says. Space and Shift-Space play the audio as a sampler plays the kit's
+  MIDI file at the tempo: each slot of the loop, and the unsliced audio
+  outside the region, starts at its place on the tempo's grid (its
+  distance from the start of what plays, divided by `r`) and sounds until its
+  recycle decay or the next slot's start, whichever is first, at its decay gain. Slow, a gap of silence
+  follows each slot; fast, each slot is cut short.
+
+In both modes a slot that is cut short, or followed by silence, ends with the
+tail fade, and the playhead moves `r` frames of the shown audio per frame
+heard. With `r` 1 in `time` mode, or a decay of 0 in `pitch` mode, the audio
+plays as recorded, with no fade at the joins.
+
+**W31. Opening.** The window comes to the front and takes focus when it
+opens, so the person it is launched for sees it. With the environment
+variable `RCY_WINDOW_HIDDEN` set to `1` it is never shown and takes no focus;
+the scenarios launch it that way, so a test never covers or ends a person's
+session.
+
 ## Display
 
 **W14.** One plot per channel, stacked, sharing the horizontal axis; one plot
@@ -415,7 +509,7 @@ integer, then limited by W08 or W09.
 | Press within `PICK_PIXELS` of a boundary's line, anywhere in the plot's height, and drag | Moves that cut (W08, W25); it follows the pointer. The boundary becomes the selected one. A press on an end of the sliced region selects it and moves nothing (W08a). |
 | Press on a locator's flag in the strip above the plots (`FLAG_PIXELS`) and drag | Moves that locator to the slice edge nearest the pointer (W26). The flag wins over a cut's line and over a slice's handle under it; where the two flags overlap, the nearer locator's line wins. |
 | Press and release on a boundary without moving | Selects it. |
-| Left or Right with a boundary selected | Moves it one frame. With Shift, the number of frames one pixel covers, at least one. |
+| Left or Right with a boundary selected | Moves it one frame, then on to the next zero crossing that way (W08). With Shift, the number of frames one pixel covers, at least one, then on to the next crossing. |
 | Double-click, or Option-click (Alt-click), in the plot, not on a boundary | Adds a cut at that frame (W09) and selects it. Audio the first click of a double-click started is stopped. |
 | Double-click or Option-click on a cut, or Delete or Backspace with a cut selected | Removes it (W10). |
 | Press on a slice in the strip above the plots (its handle and number), not on a boundary, and drag more than `PICK_PIXELS` | Reorders (W25): a line shows where the slice would drop, and the release moves it there. A press released without that travel is a click in the plot. |
@@ -431,6 +525,7 @@ integer, then limited by W08 or W09.
 | Wheel or pinch over the plot | Vertical wheel zooms about the pointer; horizontal wheel scrolls. |
 | `f` | Fits the active sliced region (`boundaries[0]` to `boundaries[last]`), or toggles to the whole file (`0` to `N`) when already showing that region. |
 | `z` | Fits the view to the slice under the pointer. |
+| `m` | Switches the play mode between `time` and `pitch` (W30). |
 
 `viewStart` and `viewEnd` may be fractional. No boundary ever snaps to
 anything.
@@ -438,11 +533,12 @@ anything.
 Every key in this document, including Save, Close, Undo and Redo, acts when
 its `keydown` event reaches the page, whichever element has focus, except
 that Left and Right belong to the sensitivity control while it has focus, and
-that every key pressed without Cmd or Ctrl belongs to the `bpm` control while
-it has focus. There, Enter applies the typed tempo (W24) and Escape restores
-the shown tempo, and both release focus; a press in the plot applies the typed
-tempo and releases focus. Save and Close, by key or by button, apply the
-typed tempo first and do not act if it is refused. Undo and Redo discard the
+that every key pressed without Cmd or Ctrl belongs to the `bpm` or `decay`
+field while it has focus. There, Enter applies the typed value
+(W24, W29) and Escape restores the shown value, and both release focus;
+a press in the plot applies the typed value and releases focus. Save and
+Close, by key or by button, apply the typed value first and do not act if it
+is refused. Undo and Redo discard the
 typed text and then act. An
 application menu item with the same shortcut, if there is one, does the same
 thing. Closing through the window's own close event follows W05 too.
@@ -463,6 +559,10 @@ These are HTML elements with these ids, visible in the window:
 | `resolution` | `select` | Option values `1`, `2`, `4`, `8`, `16`, `32` (slices per measure); initial `DEFAULT_RESOLUTION` |
 | `sensitivity` | `input type="range"` | `min` 0, `max` 99, step 1; initial `DEFAULT_SENSITIVITY` |
 | `bpm` | `input type="number"` | The tempo in beats per minute (W24); typed, or stepped with the element's own arrows |
+| `decay-mode` | `select` | Option values `recycle` and `tinnitus` (W29); initial the manifest's `decay_mode`, else `recycle` |
+| `decay-slider` | `input type="range"` | `min` 0, `max` 100, step 1: the decay by W29's scale for the mode |
+| `decay` | `input type="text"` | The decay in milliseconds (W29); `∞` is a recycle decay of 0 |
+| `play-mode` | `select` | Option values `time` (labelled "same pitch") and `pitch` (labelled "pitch follows") (W30); initial `time` |
 | `status` | any | The status line (W16) |
 | `add-cut` | button | Adds a cut at the cursor (W09) and selects it. Disabled while there is no cursor or a cut can't be added there. |
 | `delete-cut` | button | Removes the selected cut (W10). Disabled unless a cut is selected. |
@@ -483,10 +583,12 @@ an addition.
 
 ## Audition
 
-**W18.** Audio plays through the Web Audio API at the source's own rate, one
-voice, with a hard cut when a new sound replaces the current one. A slice
-plays exactly its frames, ending with the tail fade (`TAIL_FADE_MS`,
-`TAIL_FADE_POWER`). No time-stretch and no fade-in.
+**W18.** Audio plays through the Web Audio API, one voice, with a hard cut
+when a new sound replaces the current one. A slice plays exactly its frames,
+with its decay (W29), ending with the tail fade (`TAIL_FADE_MS`,
+`TAIL_FADE_POWER`); in pitch mode it is resampled by the play ratio (W30).
+With the tempo as read and no decay, everything plays at the
+source's own rate as recorded. No time-stretch and no fade-in.
 
 ## State for a driver
 
@@ -511,6 +613,10 @@ at any time after load:
   cursor: number | null,     // frame
   playing: boolean,
   bpm: number,               // the applied tempo (W24); text still being typed in the control is not in it
+  decay: number,             // the applied decay in milliseconds (W29); 0 is none
+  decayMode: "recycle" | "tinnitus",  // W29
+  playRate: number,          // the play ratio r (W30); 1 plays the audio as recorded
+  playMode: "time" | "pitch",  // W30
   dirty: boolean,            // an unsaved edit exists
 }
 ```
@@ -530,5 +636,5 @@ global functions a driver could call, not this channel.
 ## Out of scope
 
 Opening another file, changing the source, export of audio or kit files,
-measure editing, playing or stretching audio at another tempo, effects,
+measure editing, stretching audio to another tempo at the same pitch, effects,
 settings, and any network access.

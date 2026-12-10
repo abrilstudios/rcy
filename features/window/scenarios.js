@@ -50,10 +50,13 @@ const burstsWav = path.join(scratch, "bursts-src.wav"); writeBursts(burstsWav);
 const burstsManifest = exportKit(path.join(scratch, "bursts"), ["--input", burstsWav, "--measures", "1", "--resolution", "1"]);
 
 let runs = 0;
+// Only the windows a scenario launched are ended after it, never a window a person has open.
+const launched = [];
 async function open(manifest, out, extra) {
   const record = path.join(scratch, "run-" + (runs++) + ".json");
   const args = [ARTIFACT, "--manifest", manifest, "--record", record].concat(out ? ["--out", out] : [], extra || []);
-  const app = await _electron.launch({ executablePath: ELECTRON, args });
+  const app = await _electron.launch({ executablePath: ELECTRON, args, env: { ...process.env, RCY_WINDOW_HIDDEN: "1" } });
+  launched.push(app.process().pid);
   const exit = new Promise((resolve) => app.process().on("exit", (code) => resolve(code)));
   const page = await app.firstWindow();
   await page.waitForFunction(() => typeof rcyWindowState === "function" && rcyWindowState().ready, null, { timeout: READY_TIMEOUT_MS });
@@ -68,6 +71,31 @@ const leave = (action) => action.catch(() => {});
 const waitSaved = (w, n = 1) => w.page.waitForFunction((k) => rcyWindowState().saves >= k, n, { timeout: EXIT_TIMEOUT_MS });
 const midY = (s) => s.plot.y + s.plot.height / 2;
 const read = (f) => JSON.parse(fs.readFileSync(f, "utf8"));
+// Whether frame f of the source is a zero crossing (W08): the channels' sum changes sign or touches 0.
+const crossing = (() => {
+  const b = fs.readFileSync(AMEN);
+  let o = 12, ch = 2, data = -1;
+  while (o + 8 <= b.length) {
+    const id = b.toString("ascii", o, o + 4), size = b.readUInt32LE(o + 4);
+    if (id === "fmt ") ch = b.readUInt16LE(o + 10);
+    if (id === "data") { data = o + 8; break; }
+    o += 8 + size + (size & 1);
+  }
+  const sum = (f) => { let v = 0; for (let c = 0; c < ch; c++) v += b.readInt16LE(data + (f * ch + c) * 2); return v; };
+  return (f) => { const a = sum(f - 1), z = sum(f); return (a <= 0 && z >= 0) || (a >= 0 && z <= 0); };
+})();
+// The first channel of the source WAV at frame f, as a 16-bit sample.
+const readWavFrames = () => {
+  const b = fs.readFileSync(AMEN);
+  let o = 12, ch = 2, data = -1;
+  while (o + 8 <= b.length) {
+    const id = b.toString("ascii", o, o + 4), size = b.readUInt32LE(o + 4);
+    if (id === "fmt ") ch = b.readUInt16LE(o + 10);
+    if (id === "data") { data = o + 8; break; }
+    o += 8 + size + (size & 1);
+  }
+  return (f) => b.readInt16LE(data + f * ch * 2);
+};
 const meta = (m) => m.slices.map((s) => [s.key, s.file, s.role]);
 const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, `${what}: ${a} vs ${b} (tolerance ${tol})`);
 function acceptedByExport(manifest) {
@@ -102,7 +130,8 @@ const scenarios = {
     await w.page.mouse.move(x0, midY(s)); await w.page.mouse.down();
     await w.page.mouse.move(x0 + DRAG_PIXELS / 2, midY(s)); await w.page.mouse.move(x1, midY(s)); await w.page.mouse.up();
     const t = await w.state();
-    near(t.boundaries[2], frameAt(s, x1), (s.viewEnd - s.viewStart) / s.plot.width + 1, "dragged boundary");
+    near(t.boundaries[2], frameAt(s, x1), 2 * (s.viewEnd - s.viewStart) / s.plot.width + 1, "dragged boundary");
+    assert.ok(crossing(t.boundaries[2]), "a dragged cut lands on a zero crossing");
     assert.equal(t.selected, 2); assert.equal(t.dirty, true);
     await w.page.keyboard.press("Meta+s");
     await waitSaved(w);
@@ -124,7 +153,8 @@ const scenarios = {
     await w.page.keyboard.down("Alt"); await w.page.mouse.click(x, midY(s)); await w.page.keyboard.up("Alt");
     const t = await w.state();
     assert.equal(t.boundaries.length, 18);
-    near(t.boundaries[3], frameAt(s, x), (s.viewEnd - s.viewStart) / s.plot.width + 1, "added cut");
+    near(t.boundaries[3], frameAt(s, x), 2 * (s.viewEnd - s.viewStart) / s.plot.width + 1, "added cut");
+    assert.ok(crossing(t.boundaries[3]), "an added cut lands on a zero crossing");
     await w.page.keyboard.press("Meta+s");
     await waitSaved(w);
     await leave(w.page.keyboard.press("Meta+w"));
@@ -198,10 +228,13 @@ const scenarios = {
     t = await w.state();
     near(t.viewEnd - t.viewStart, 32, 1e-6, "narrowest span");
     near(frameAt(t, x), anchor, 1, "anchor at narrowest view");
+    // an arrow moves the cut at least a frame, on to the next zero crossing that way (W08)
+    const nextCrossing = (f, dir) => { while (!crossing(f)) f += dir; return f; };
+    const b0 = s.boundaries[5], right = nextCrossing(b0 + 1, 1);
     await w.page.keyboard.press("ArrowRight");
-    assert.equal((await w.state()).boundaries[5], s.boundaries[5] + 1);
-    await w.page.keyboard.press("ArrowLeft"); await w.page.keyboard.press("ArrowLeft");
-    assert.equal((await w.state()).boundaries[5], s.boundaries[5] - 1);
+    assert.equal((await w.state()).boundaries[5], right);
+    await w.page.keyboard.press("ArrowLeft");
+    assert.equal((await w.state()).boundaries[5], nextCrossing(right - 1, -1));
     await w.page.keyboard.press("f");
     t = await w.state();
     assert.equal(t.viewStart, 0); assert.equal(t.viewEnd, 307411);
@@ -807,6 +840,110 @@ const scenarios = {
     assert.deepEqual(m.boundaries, a.boundaries.slice(2, 7));
     acceptedByExport(out);
   },
+  "25 decay is printed into the slices; the tempo typed is the tempo heard, same pitch or pitched": async () => {
+    const out = path.join(scratch, "decayed.rcy.json"), a = read(amenManifest);
+    const w = await open(amenManifest, out);
+    const typeIn = async (id, text) => { await w.page.locator(id).fill(text); await w.page.keyboard.press("Enter"); };
+    let s = await w.state();
+    assert.equal(s.decay, 0); assert.equal(s.decayMode, "recycle"); assert.equal(s.playRate, 1); assert.equal(s.playMode, "time");
+    assert.equal(await w.page.locator("#decay").inputValue(), "∞", "a recycle decay of 0 reads as ∞");
+    // a run of decay changes is one undo step
+    await typeIn("#decay", "50");
+    await typeIn("#decay", "60");
+    s = await w.state();
+    assert.equal(s.decay, 60); assert.equal(s.dirty, true);
+    await w.page.keyboard.press("Meta+z");
+    s = await w.state();
+    assert.equal(s.decay, 0, "undo removes the whole run"); assert.equal(s.dirty, false);
+    await w.page.keyboard.press("Shift+Meta+z");
+    assert.equal((await w.state()).decay, 60);
+    // out of range, or below the recycle minimum, is refused and changes nothing
+    await typeIn("#decay", "20000");
+    assert.equal((await w.state()).decay, 60);
+    await typeIn("#decay", "20");
+    assert.equal((await w.state()).decay, 60);
+    // what a person types in the tempo control is what they hear
+    await typeIn("#bpm", "40");
+    s = await w.state();
+    assert.equal(s.bpm, 40);
+    near(s.playRate, 40 / a.bpm, 1e-9, "the tempo typed is the tempo heard");
+    await w.page.keyboard.press("Shift+Space");
+    assert.equal((await w.state()).playing, true, "the loop plays slow, same pitch");
+    await w.page.keyboard.press("m");
+    s = await w.state();
+    assert.equal(s.playMode, "pitch"); assert.equal(s.playing, true, "the loop plays on, pitched down");
+    await typeIn("#bpm", "170");
+    s = await w.state();
+    near(s.playRate, 170 / a.bpm, 1e-9, "fast"); assert.equal(s.playing, true, "the loop plays on at the new tempo");
+    await w.page.keyboard.press("m");
+    assert.equal((await w.state()).playMode, "time");
+    await w.page.keyboard.press("Space");
+    assert.equal((await w.state()).playing, false);
+    await w.page.keyboard.press("2");
+    assert.equal((await w.state()).playing, true, "a slice auditions with the decay");
+    // back at the tempo as read, the audio plays as recorded
+    await typeIn("#bpm", String(Number(a.bpm.toFixed(2))));
+    s = await w.state();
+    assert.equal(s.bpm, a.bpm, "typing the tempo as read back removes the run and restores it exactly"); assert.equal(s.playRate, 1);
+    assert.equal(s.dirty, true, "the decay is unsaved");
+    // Save writes decay_ms; rcy-export prints it into each slice
+    await w.page.keyboard.press("Meta+s");
+    await waitSaved(w);
+    await leave(w.page.keyboard.press("Meta+w"));
+    assert.equal(await w.exitCode(), 0);
+    const m = read(out);
+    assert.equal(m.decay_ms, 60); assert.equal(m.decay_mode, "recycle");
+    assert.deepEqual(m.boundaries, a.boundaries);
+    assert.equal(read(w.record).final.decay_ms, 60); assert.equal(read(w.record).final.decay_mode, "recycle");
+    const dir = path.join(scratch, "decayed-kit");
+    const r = spawnSync("node", [RCY_EXPORT, "--from-manifest", out, "--out", dir], { encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    const wav = fs.readFileSync(path.join(dir, "001.wav")), D = Math.round(60 * RATE / 1000), ch = m.channels;
+    const at = (f) => Math.abs(wav.readInt16LE(44 + f * ch * 2));
+    assert.equal((wav.length - 44) / (2 * ch), a.boundaries[1] - a.boundaries[0], "the file keeps its length");
+    let loud = 0;
+    for (let f = 0; f < D - 200; f++) loud = Math.max(loud, at(f));
+    assert.ok(loud > 1000, "the slice sounds before the decay");
+    for (let f = D; f < a.boundaries[1] - a.boundaries[0]; f++) assert.equal(at(f), 0, "silent from the decay on, frame " + f);
+  },
+  "26 tinnitus decay fades the last milliseconds of every slice; each mode keeps its own value": async () => {
+    const out = path.join(scratch, "tinnitus.rcy.json"), a = read(amenManifest);
+    const w = await open(amenManifest, out);
+    const typeIn = async (id, text) => { await w.page.locator(id).fill(text); await w.page.keyboard.press("Enter"); };
+    await typeIn("#decay", "120");
+    await w.page.selectOption("#decay-mode", "tinnitus");
+    let s = await w.state();
+    assert.equal(s.decayMode, "tinnitus"); assert.equal(s.decay, 0, "tinnitus starts off");
+    await typeIn("#decay", "20");
+    assert.equal((await w.state()).decay, 20, "tinnitus takes values below the recycle minimum");
+    await typeIn("#decay", "80");
+    await w.page.selectOption("#decay-mode", "recycle");
+    assert.equal((await w.state()).decay, 120, "recycle gets its value back");
+    await w.page.selectOption("#decay-mode", "tinnitus");
+    s = await w.state();
+    assert.equal(s.decay, 80); assert.equal(s.decayMode, "tinnitus");
+    await w.page.keyboard.press("Meta+z");
+    assert.equal((await w.state()).decayMode, "recycle", "a mode change is an undo step");
+    await w.page.keyboard.press("Shift+Meta+z");
+    await w.page.keyboard.press("2");
+    assert.equal((await w.state()).playing, true, "a slice auditions with the decay");
+    await w.page.keyboard.press("Meta+s");
+    await waitSaved(w);
+    await leave(w.page.keyboard.press("Meta+w"));
+    assert.equal(await w.exitCode(), 0);
+    const m = read(out);
+    assert.equal(m.decay_ms, 80); assert.equal(m.decay_mode, "tinnitus");
+    assert.equal(read(w.record).final.decay_mode, "tinnitus");
+    const dir = path.join(scratch, "tinnitus-kit");
+    const r = spawnSync("node", [RCY_EXPORT, "--from-manifest", out, "--out", dir], { encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    const src = readWavFrames(), wav = fs.readFileSync(path.join(dir, "001.wav")), ch = m.channels;
+    const n = a.boundaries[1] - a.boundaries[0], D = Math.round(80 * RATE / 1000);
+    const at = (f) => wav.readInt16LE(44 + f * ch * 2);
+    assert.equal((wav.length - 44) / (2 * ch), n, "the file keeps its length");
+    for (let f = 0; f < n - D; f += 97) assert.equal(at(f), src(a.boundaries[0] + f), "untouched before the fade, frame " + f);
+    assert.ok(Math.abs(at(n - 1)) <= 1, "the slice ends at zero");
+  },
 };
 
 (async () => {
@@ -816,7 +953,7 @@ const scenarios = {
     const started = Date.now();
     try { await run(); console.log(JSON.stringify({ scenario: name, pass: true, ms: Date.now() - started })); }
     catch (e) { failed++; console.log(JSON.stringify({ scenario: name, pass: false, ms: Date.now() - started, why: String(e.message || e).slice(0, 400) })); }
-    spawnSync("pkill", ["-f", ARTIFACT]);
+    for (const pid of launched.splice(0)) { try { process.kill(pid, "SIGKILL"); } catch (e) { /* already gone */ } }
   }
   console.log(JSON.stringify({ failed, scratch }));
   process.exit(failed ? 1 : 0);
