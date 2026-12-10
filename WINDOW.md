@@ -408,6 +408,12 @@ line says why. Each accepted change is an edit; a change that directly
 follows another, with no other edit, undo or redo between them, replaces it,
 so a run of changes is one undo step, and a run that comes back to the decay
 it started from is removed. A loop that is playing goes on with the new decay.
+While the decay is above 0, every slice in each channel's plot shows it: a
+line at the top of the plot from the slice's start to where its fade begins,
+then the fade's `t^TAIL_FADE_POWER` curve down to the bottom of the plot at
+`slice start + D`, then along the bottom to the slice's end; the part of the
+slice after `slice start + D` is shaded. A slice no longer than `D` shows the
+line at the top across its whole width.
 
 **W30. Tempo heard and mode.** Audition is heard at the tempo (W24). The
 tempo as read at launch is the one at which the audio plays as recorded; the

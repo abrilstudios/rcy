@@ -2155,6 +2155,8 @@
       bg: "#0f1216",
       plotBg: "#151a21",
       plotBgOut: "#0c0f13",
+      decay: "#ff9f43",              // W29: the decay line, bright against the waveform
+      decayShade: "rgba(0,0,0,0.6)", // W29: the silenced rest of a slice
       grid: "rgba(255,255,255,0.05)",
       zero: "rgba(170,200,220,0.28)",
       zeroStrong: "rgba(190,215,235,0.55)",
@@ -2484,6 +2486,45 @@
       for (const pl of layout.plots) {
         if (XL > p.x) g.fillRect(p.x, pl.y, Math.min(XL, right) - p.x, pl.height);
         if (XR < right) g.fillRect(Math.max(XR, p.x), pl.y, right - Math.max(XR, p.x), pl.height);
+      }
+      // W29: the decay on every slice: a gain line at full level until the fade, the fade's
+      // t^3 slope down to zero, and the silenced rest of the slice shaded.
+      const D = decayLength();
+      if (D > 0) {
+        const F = Math.max(1, Math.round((K.TAIL_FADE_MS * sr) / 1000));
+        for (let k = 0; k < slices.length; k++) {
+          const s0 = b[k], s1 = b[k + 1];
+          const xs = xOfFrame(s0), xe = xOfFrame(s1);
+          if (xe < p.x || xs > right) continue;
+          const cut = D < s1 - s0;
+          const fEnd = Math.min(s1, s0 + D), fStart = Math.max(s0, fEnd - Math.min(F, D));
+          for (const pl of layout.plots) {
+            const yTop = pl.y + 3, yBot = pl.y + pl.height - 3;
+            if (cut) {
+              const xd = Math.max(p.x, xOfFrame(fEnd)), xq = Math.min(right, xe);
+              if (xq > xd) { g.fillStyle = COLORS.decayShade; g.fillRect(xd, pl.y, xq - xd, pl.height); }
+            }
+            g.save();
+            g.beginPath(); g.rect(p.x, pl.y, p.width, pl.height); g.clip();
+            g.strokeStyle = COLORS.decay;
+            g.lineWidth = 2;
+            g.beginPath();
+            g.moveTo(xs, yTop);
+            if (cut) {
+              g.lineTo(xOfFrame(fStart), yTop);
+              const n = Math.max(2, Math.min(64, Math.ceil(Math.abs(xOfFrame(fEnd) - xOfFrame(fStart)))));
+              for (let i = 1; i <= n; i++) {
+                const t = 1 - i / n;
+                g.lineTo(xOfFrame(fStart + (fEnd - fStart) * (i / n)), yBot - (yBot - yTop) * Math.pow(t, K.TAIL_FADE_POWER));
+              }
+              g.lineTo(xe, yBot);
+            } else {
+              g.lineTo(xe, yTop);
+            }
+            g.stroke();
+            g.restore();
+          }
+        }
       }
       // strip background
       g.fillStyle = "#12161b";
