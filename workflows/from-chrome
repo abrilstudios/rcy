@@ -1,0 +1,25 @@
+#!/bin/sh
+# Refine a kit downloaded from rcy in Chrome (chrome/) in the window.
+#
+#   workflows/from-chrome TASK_DIR [KIT_DIR]
+#
+# Without KIT_DIR it takes the newest folder in ~/Downloads/rcy (RCY_CHROME_DIR
+# names another). The window opens on that kit's cuts. Writes what new-kit
+# writes. Exit codes: 0 kit written, 3 closed without saving, 2 refused.
+. "$(dirname "$0")/lib.sh"
+
+CHROME_DIR=${RCY_CHROME_DIR:-$HOME/Downloads/rcy}
+
+[ $# -eq 1 ] || [ $# -eq 2 ] || die "usage: from-chrome TASK_DIR [KIT_DIR]"
+dir=$1
+if [ $# -eq 2 ]; then kit=$2
+else
+  kit=$(ls -td "$CHROME_DIR"/*/ 2>/dev/null | head -n 1) || true
+  [ -n "$kit" ] || die "nothing in $CHROME_DIR; download a kit from rcy in Chrome first (chrome/README.md)"
+fi
+manifest=$(ls "${kit%/}"/*.rcy.json 2>/dev/null | head -n 1) || true
+[ -n "$manifest" ] || die "no .rcy.json in $kit"
+require_tools
+new_task_dir "$dir"
+echo "kit: $kit"
+edit_then_cut "$manifest" "$dir" --task "Correct the cuts, then Save."
