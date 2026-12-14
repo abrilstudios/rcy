@@ -1,0 +1,125 @@
+{
+  "rcy": 1,
+  "source": "../../presets/amen.wav",
+  "sample_rate": 44100,
+  "channels": 2,
+  "bpm": 136.9,
+  "measures": 4,
+  "region": {
+    "start": 202304,
+    "end": 278427
+  },
+  "boundaries": [
+    202304,
+    212392,
+    221435,
+    231501,
+    236664,
+    240735,
+    245864,
+    250046,
+    260086,
+    265087,
+    269539,
+    274081,
+    278427
+  ],
+  "slices": [
+    {
+      "index": 1,
+      "start": 202304,
+      "end": 212392,
+      "key": 60,
+      "file": "001.wav",
+      "role": ""
+    },
+    {
+      "index": 2,
+      "start": 212392,
+      "end": 221435,
+      "key": 61,
+      "file": "002.wav",
+      "role": ""
+    },
+    {
+      "index": 3,
+      "start": 221435,
+      "end": 231501,
+      "key": 62,
+      "file": "003.wav",
+      "role": ""
+    },
+    {
+      "index": 4,
+      "start": 231501,
+      "end": 236664,
+      "key": 63,
+      "file": "004.wav",
+      "role": ""
+    },
+    {
+      "index": 5,
+      "start": 236664,
+      "end": 240735,
+      "key": 64,
+      "file": "005.wav",
+      "role": ""
+    },
+    {
+      "index": 6,
+      "start": 240735,
+      "end": 245864,
+      "key": 65,
+      "file": "006.wav",
+      "role": ""
+    },
+    {
+      "index": 7,
+      "start": 245864,
+      "end": 250046,
+      "key": 66,
+      "file": "007.wav",
+      "role": ""
+    },
+    {
+      "index": 8,
+      "start": 250046,
+      "end": 260086,
+      "key": 67,
+      "file": "008.wav",
+      "role": ""
+    },
+    {
+      "index": 9,
+      "start": 260086,
+      "end": 265087,
+      "key": 68,
+      "file": "009.wav",
+      "role": ""
+    },
+    {
+      "index": 10,
+      "start": 265087,
+      "end": 269539,
+      "key": 69,
+      "file": "010.wav",
+      "role": ""
+    },
+    {
+      "index": 11,
+      "start": 269539,
+      "end": 274081,
+      "key": 70,
+      "file": "011.wav",
+      "role": ""
+    },
+    {
+      "index": 12,
+      "start": 274081,
+      "end": 278427,
+      "key": 71,
+      "file": "012.wav",
+      "role": ""
+    }
+  ]
+}

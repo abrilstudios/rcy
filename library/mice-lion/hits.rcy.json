@@ -1,0 +1,170 @@
+{
+  "rcy": 1,
+  "source": "../../presets/mice-lion.wav",
+  "sample_rate": 44100,
+  "channels": 2,
+  "bpm": 113.81095999544755,
+  "measures": 4,
+  "region": {
+    "start": 126775,
+    "end": 219896
+  },
+  "boundaries": [
+    126775,
+    132434,
+    137970,
+    143398,
+    149765,
+    156788,
+    161311,
+    167393,
+    172495,
+    179863,
+    184926,
+    190272,
+    195976,
+    201679,
+    207793,
+    213932,
+    219106,
+    219896
+  ],
+  "slices": [
+    {
+      "index": 1,
+      "start": 126775,
+      "end": 132434,
+      "key": 60,
+      "file": "001.wav",
+      "role": "1.1.1 kick"
+    },
+    {
+      "index": 2,
+      "start": 132434,
+      "end": 137970,
+      "key": 61,
+      "file": "002.wav",
+      "role": "1.1.2 shaker swell"
+    },
+    {
+      "index": 3,
+      "start": 137970,
+      "end": 143398,
+      "key": 62,
+      "file": "003.wav",
+      "role": "1.1.3 kick"
+    },
+    {
+      "index": 4,
+      "start": 143398,
+      "end": 149765,
+      "key": 63,
+      "file": "004.wav",
+      "role": ""
+    },
+    {
+      "index": 5,
+      "start": 149765,
+      "end": 156788,
+      "key": 64,
+      "file": "005.wav",
+      "role": "1.2.1 snare"
+    },
+    {
+      "index": 6,
+      "start": 156788,
+      "end": 161311,
+      "key": 65,
+      "file": "006.wav",
+      "role": ""
+    },
+    {
+      "index": 7,
+      "start": 161311,
+      "end": 167393,
+      "key": 66,
+      "file": "007.wav",
+      "role": ""
+    },
+    {
+      "index": 8,
+      "start": 167393,
+      "end": 172495,
+      "key": 67,
+      "file": "008.wav",
+      "role": "1.2.4 ghost kick"
+    },
+    {
+      "index": 9,
+      "start": 172495,
+      "end": 179863,
+      "key": 68,
+      "file": "009.wav",
+      "role": ""
+    },
+    {
+      "index": 10,
+      "start": 179863,
+      "end": 184926,
+      "key": 69,
+      "file": "010.wav",
+      "role": "1.3.2 shaker swell"
+    },
+    {
+      "index": 11,
+      "start": 184926,
+      "end": 190272,
+      "key": 70,
+      "file": "011.wav",
+      "role": "1.3.3 kick"
+    },
+    {
+      "index": 12,
+      "start": 190272,
+      "end": 195976,
+      "key": 71,
+      "file": "012.wav",
+      "role": ""
+    },
+    {
+      "index": 13,
+      "start": 195976,
+      "end": 201679,
+      "key": 72,
+      "file": "013.wav",
+      "role": "1.4.1 snare"
+    },
+    {
+      "index": 14,
+      "start": 201679,
+      "end": 207793,
+      "key": 73,
+      "file": "014.wav",
+      "role": ""
+    },
+    {
+      "index": 15,
+      "start": 207793,
+      "end": 213932,
+      "key": 74,
+      "file": "015.wav",
+      "role": "1.4.3 ghost kick"
+    },
+    {
+      "index": 16,
+      "start": 213932,
+      "end": 219106,
+      "key": 75,
+      "file": "016.wav",
+      "role": ""
+    },
+    {
+      "index": 17,
+      "start": 219106,
+      "end": 219896,
+      "key": 76,
+      "file": "017.wav",
+      "role": ""
+    }
+  ]
+}

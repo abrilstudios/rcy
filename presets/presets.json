@@ -2,5 +2,7 @@
   "amen_classic": {"file": "amen.wav", "name": "Winstons Amen (No Processing)", "artist": "The Winstons", "measures": 4},
   "apache_break": {"file": "apache.wav", "name": "Apache", "artist": "Incredible Bongo Band", "measures": 2},
   "apache_L": {"file": "apache-L.wav", "name": "Apache (Left Channel)", "artist": "Incredible Bongo Band", "measures": 2},
-  "apache_R": {"file": "apache-R.wav", "name": "Apache (Right Channel)", "artist": "Incredible Bongo Band", "measures": 2}
+  "apache_R": {"file": "apache-R.wav", "name": "Apache (Right Channel)", "artist": "Incredible Bongo Band", "measures": 2},
+  "untouchables": {"file": "untouchables.wav", "name": "Untouchables break", "artist": "", "measures": 1},
+  "mice_lion": {"file": "mice-lion.wav", "name": "Mice in the Presence of the Lion (0:06 to 0:18)", "artist": "", "measures": 4}
 }
