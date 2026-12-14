@@ -37,12 +37,14 @@ done
 
 ### Kit programs
 - `workflows/new-kit`, `workflows/pick-hits`, `workflows/recut` - Whole tasks: prepare the manifest, open the window, cut the kit on Save. Start here; see `README.md`
+- `workflows/from-chrome TASK_DIR [KIT_DIR]` - opens the window on the newest kit downloaded from rcy in Chrome (`chrome/`: records a tab, slices it between L and R, downloads to `~/Downloads/rcy/<folder>/`; load unpacked, see `chrome/README.md`)
 - `just export ...` - Cut a kit (`node export/rcy-export`); `SPEC.md` states every option
 - `just window ...` - Open the slicing window (`window/rcy-window` under Electron); `WINDOW.md` states its behaviour
 - `just player KIT_DIR [LOOPS|forever] [BPM]` - Play a kit's MIDI file against its slices (`player/rcy-player`, streams to sox's `play`), to check a kit by ear; `forever` repeats until Ctrl-C and picks up a rewritten MIDI or SFZ file at the next repeat; BPM resamples the slices, `--out FILE.wav` writes instead of playing
 - `just build` - Rebuild the SDK and both programs after editing a source
 - `just test` - SDK tests and the window scenarios
 - `just setup-window` - Install Electron and Playwright
+- `just test-chrome` - rcy in Chrome end to end in a visible Chrome for Testing window (`just setup-chrome` once)
 
 ### Hardware tools
 The S2800, MPC2000XL and EP-133 MIDI tools live in `abrilstudios/akai-tools`
@@ -102,6 +104,7 @@ SPEC.md, WINDOW.md   # behaviour of rcy-export and rcy-window
 export/              # rcy-export: main.js (source) and the built program
 window/              # rcy-window: main.js (source) and the built program
 player/              # rcy-player: plays a kit's MIDI file against its slices
+chrome/              # rcy in Chrome: record a tab, slice it, download the kit (lib/ built from rcy-sdk and window/main.js)
 rcy-sdk/             # file formats: WAV, MIDI, SFZ, EXS, manifest
 features/            # acceptance scenarios
 presets/             # preset catalog and audio
