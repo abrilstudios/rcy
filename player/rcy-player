@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // rcy-player: plays a kit the way a sampler would, to check a kit by ear.
 //
-//   rcy-player KIT_DIR [LOOPS] [BPM] [--keep-pitch] [--out FILE.wav]
+//   rcy-player KIT_DIR [LOOPS] [BPM] [--pitch] [--out FILE.wav]
 //
 // KIT_DIR holds <name>.mid, <name>.sfz and the slices, as rcy-export writes
 // them, where <name> is the directory's name. Each note of the MIDI file
@@ -12,31 +12,36 @@
 // the source.
 //
 // LOOPS repeats the MIDI file end to end (default 1); "forever" repeats it
-// until Ctrl-C. BPM plays it at that tempo and resamples every slice by
-// BPM / the file's tempo, so pitch rises with speed as on a sampler; there is
-// no time-stretch.
+// until Ctrl-C. BPM plays the notes at that tempo and each slice as it is,
+// as a sampler plays the file: slower leaves silence after each slice, faster
+// cuts each short at the next note. With --pitch every slice is also resampled
+// by BPM / the file's tempo, so pitch rises with speed; there is no time-stretch.
 //
-// Without --out the audio is streamed, a block at a time, to sox's `play`
-// and nothing is kept. Before each repeat the program looks at the MIDI and
-// SFZ files, and when either has changed it reads the kit again, so a new
-// arrangement is heard from the next repeat without a restart. A changed kit
-// that can't be read is reported on stderr and the earlier one keeps playing.
+// Without --out the program plays the audio itself through macOS's `afplay`,
+// which comes with the system, and keeps nothing: LOOPS repeats play as one
+// sound; "forever" plays in parts of CHUNK_SECONDS, making the next part while
+// one plays, with a gap of a few milliseconds where afplay starts each part. Before each repeat
+// the program looks at the MIDI and SFZ files, and when either has changed it
+// reads the kit again, so a new arrangement is heard from the next part
+// without a restart. A changed kit that can't be read is reported on stderr
+// and the earlier one keeps playing.
 // With --out the same audio is written to FILE.wav and not played.
-// Exit codes: 0 played, stopped with Ctrl-C or written; 1 `play` failed;
+// Exit codes: 0 played, stopped with Ctrl-C or written; 1 `afplay` failed;
 // 2 the command line or the kit was refused.
 "use strict";
-const fs = require("fs"), path = require("path");
+const fs = require("fs"), path = require("path"), os = require("os");
 const { spawn } = require("child_process");
 
 const FADE_SECONDS = 0.002;  // parameter: fade on a note cut short by the next, long enough that the cut doesn't click
-const BLOCK_FRAMES = 4096;   // parameter: frames per write to `play`, about 93 ms at 44.1 kHz; smaller blocks only add writes
+const BLOCK_FRAMES = 4096;   // parameter: frames made at a time, about 93 ms at 44.1 kHz
+const CHUNK_SECONDS = 20;    // parameter: the part played at once in forever mode; afplay starts each part a few ms late
 
 function refuse(why) { console.error("rcy-player: " + why); process.exit(2); }
 const argv = process.argv.slice(2);
 let outFile = null;
-let keepPitch = false;
-const kp = argv.indexOf("--keep-pitch");
-if (kp !== -1) { keepPitch = true; argv.splice(kp, 1); }
+let keepPitch = true;
+const kp = argv.indexOf("--pitch");
+if (kp !== -1) { keepPitch = false; argv.splice(kp, 1); }
 const at = argv.indexOf("--out");
 if (at !== -1) {
   if (at + 1 >= argv.length) refuse("--out needs a file");
@@ -44,7 +49,7 @@ if (at !== -1) {
   argv.splice(at, 2);
 }
 const [dir, loopsArg, bpmArg] = argv;
-if (!dir || argv.length > 3) refuse("usage: rcy-player KIT_DIR [LOOPS|forever] [BPM] [--keep-pitch] [--out FILE.wav]");
+if (!dir || argv.length > 3) refuse("usage: rcy-player KIT_DIR [LOOPS|forever] [BPM] [--pitch] [--out FILE.wav]");
 if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) refuse("no such directory: " + dir);
 const forever = loopsArg === "forever";
 const loops = forever ? Infinity : loopsArg === undefined ? 1 : Number(loopsArg);
@@ -185,42 +190,55 @@ function next(n) {
   return out;
 }
 
-const report = (extra) => console.log(JSON.stringify({ bpm: +(kit.fileBpm * kit.ratio).toFixed(2), semitones: +(12 * Math.log2(kit.pitchRatio)).toFixed(2), keep_pitch: keepPitch, loops: forever ? "forever" : loops, ...extra }));
-if (outFile) {
-  const blocks = [];
-  for (let b = next(BLOCK_FRAMES); b.length; b = next(BLOCK_FRAMES)) blocks.push(b);
-  const pcm = Buffer.concat(blocks);
+const report = (extra) => console.log(JSON.stringify({ bpm: +(kit.fileBpm * kit.ratio).toFixed(2), semitones: +(12 * Math.log2(kit.pitchRatio)).toFixed(2), pitch: !keepPitch, loops: forever ? "forever" : loops, ...extra }));
+function wavBytes(pcm) {
   const h = Buffer.alloc(44);
   h.write("RIFF", 0); h.writeUInt32LE(36 + pcm.length, 4); h.write("WAVEfmt ", 8);
   h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(ch, 22); h.writeUInt32LE(rate, 24);
   h.writeUInt32LE(rate * ch * 2, 28); h.writeUInt16LE(ch * 2, 32); h.writeUInt16LE(16, 34);
   h.write("data", 36); h.writeUInt32LE(pcm.length, 40);
-  fs.writeFileSync(outFile, Buffer.concat([h, pcm]));
+  return Buffer.concat([h, pcm]);
+}
+// The next `seconds` of audio, or to the end; empty when done.
+function part(seconds) {
+  const blocks = [];
+  let n = 0;
+  while (n < seconds * rate) {
+    const b = next(BLOCK_FRAMES);
+    if (!b.length) break;
+    blocks.push(b); n += b.length / (ch * 2);
+  }
+  return Buffer.concat(blocks);
+}
+if (outFile) {
+  const pcm = part(Infinity);
+  fs.writeFileSync(outFile, wavBytes(pcm));
   report({ notes: played, seconds: +(pcm.length / (ch * 2) / rate).toFixed(3), out: outFile });
 } else {
   report({ notes_per_repeat: kit.notes.length, out: null });
-  // Observation (the Homebrew sox on macOS): `play` stops after a fraction of a second
-  // when its stdin is the socket Node gives a child, and plays everything
-  // when it reads a pipe, so `cat` stands between the two. The pair runs in
-  // its own process group so that one signal stops both.
-  const PLAY = ["-q", "-t", "raw", "-r", String(rate), "-e", "signed-integer", "-b", "16", "-c", String(ch), "-L", "-"];
-  const play = spawn("sh", ["-c", 'cat | play "$@"', "sh", ...PLAY], { stdio: ["pipe", "inherit", "inherit"], detached: true });
-  let stopped = false;
-  play.stdin.on("error", () => {}); // `play` has gone; its exit is handled below
-  play.on("exit", (code) => {
-    if (code === 127) refuse("sox's `play` was not found; install sox, or use --out FILE.wav");
-    process.exit(stopped || code === 0 ? 0 : 1);
-  });
-  const stop = () => { stopped = true; process.kill(-play.pid, "SIGTERM"); };
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rcy-player-"));
+  const clean = () => fs.rmSync(tmp, { recursive: true, force: true });
+  let player = null, stopped = false, k = 0;
+  const stop = () => { stopped = true; if (player) player.kill("SIGTERM"); clean(); process.exit(0); };
   process.on("SIGINT", stop); process.on("SIGTERM", stop);
-  // A block is made only when `play` has taken the one before, so the program
-  // stays a fraction of a second ahead of the sound and a changed kit is heard soon.
-  const pump = () => {
-    for (;;) {
-      const b = next(BLOCK_FRAMES);
-      if (!b.length) { play.stdin.end(); return; }
-      if (!play.stdin.write(b)) { play.stdin.once("drain", pump); return; }
-    }
+  const make = () => {
+    const pcm = part(forever ? CHUNK_SECONDS : Infinity);
+    if (!pcm.length) return null;
+    const f = path.join(tmp, `part-${k++}.wav`);
+    fs.writeFileSync(f, wavBytes(pcm));
+    return f;
   };
-  pump();
+  const playFrom = (f) => {
+    if (!f) { clean(); process.exit(0); }
+    player = spawn("afplay", [f], { stdio: ["ignore", "inherit", "inherit"] });
+    player.on("error", (e) => { console.error("rcy-player: afplay could not be started: " + e.message); clean(); process.exit(1); });
+    const following = make(); // made while this part plays
+    player.on("exit", (code) => {
+      fs.rmSync(f, { force: true });
+      if (stopped) return;
+      if (code !== 0) { console.error("rcy-player: afplay failed"); clean(); process.exit(1); }
+      playFrom(following);
+    });
+  };
+  playFrom(make());
 }

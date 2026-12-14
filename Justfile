@@ -13,7 +13,7 @@ export *ARGS:
 window *ARGS:
     tools/window-runtime/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron window/rcy-window "$@"
 
-# Play a kit's MIDI file against its slices, to check it by ear: just player KIT_DIR [LOOPS] [BPM] [--out FILE.wav]
+# Play a kit's MIDI file against its slices, to check it by ear: just player KIT_DIR [LOOPS] [BPM] [--pitch] [--out FILE.wav]
 player *ARGS:
     node player/rcy-player {{ARGS}}
 
