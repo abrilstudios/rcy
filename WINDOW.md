@@ -62,7 +62,8 @@ described by `rcy-sdk/README.md` with SHA-256
 electron rcy-window --manifest FILE --record FILE [--out FILE]
                      [--split {measures,transients}] [--resolution R] [--sensitivity S]
                      [--bpm B]
-                     [--view START:END] [--select I] [--task TEXT] [--expect-slices K]
+                     [--view START:END] [--select I] [--task TEXT] [--title TEXT]
+                     [--expect-slices K]
 ```
 
 The command line is the whole statement of a run: the state the window
@@ -116,7 +117,9 @@ the tempo (W24) as an undoable edit when it differs from the manifest's;
 edits the window opens with unsaved edits);
 `--view` sets `viewStart` and `viewEnd` in frames; `--select` selects that
 boundary index if it exists; `--task` is shown in an element with id `task`
-above the plot. `--resolution` is one of the control's values, `--sensitivity`
+above the plot; `--title TEXT` is the window's title and the text of the
+element with id `file-name`, which without it are `rcy-window — ` followed by
+the manifest's file name and the manifest's file name alone. `--resolution` is one of the control's values, `--sensitivity`
 a whole number from 0 to 99, `--view` two whole numbers with the first below
 the second and the second at most `N`, `--bpm` a decimal number (digits,
 optionally a point and more digits) that either equals the manifest's `bpm`

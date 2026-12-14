@@ -944,6 +944,17 @@ const scenarios = {
     for (let f = 0; f < n - D; f += 97) assert.equal(at(f), src(a.boundaries[0] + f), "untouched before the fade, frame " + f);
     assert.ok(Math.abs(at(n - 1)) <= 1, "the slice ends at zero");
   },
+  "27 --title names the window; without it the manifest's file name does": async () => {
+    const titleOf = (w) => w.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getTitle());
+    let w = await open(amenManifest, null, ["--title", "Amen, bar 3"]);
+    assert.equal(await titleOf(w), "Amen, bar 3");
+    assert.equal(await w.page.locator("#file-name").innerText(), "Amen, bar 3");
+    w.kill();
+    w = await open(amenManifest, null);
+    assert.equal(await titleOf(w), "rcy-window — " + path.basename(amenManifest));
+    assert.equal(await w.page.locator("#file-name").innerText(), path.basename(amenManifest));
+    w.kill();
+  },
 };
 
 (async () => {

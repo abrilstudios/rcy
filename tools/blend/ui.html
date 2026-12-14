@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>blend</title>
+<style>
+:root{--bg:#08090b;--edge:#1f232b;--text:#f2f4f7;--dim:#9aa4b2;--on:#2ee6b8}
+*{box-sizing:border-box;-webkit-user-select:none;user-select:none}
+body{margin:0;background:radial-gradient(1200px 700px at 50% -10%,#151922 0%,var(--bg) 60%);color:var(--text);font:22px/1.2 -apple-system,"SF Pro Display",system-ui,sans-serif;min-height:100vh}
+.wrap{max-width:1360px;margin:0 auto;padding:28px 32px;display:grid;grid-template-columns:1fr 470px;gap:24px}
+.card{background:linear-gradient(180deg,#14171d,#101216);border:1px solid var(--edge);border-radius:28px;padding:22px;box-shadow:0 20px 60px rgba(0,0,0,.45)}
+#top{grid-column:1/3;display:flex;align-items:center;gap:28px}
+#play{width:84px;height:84px;border-radius:50%;border:0;background:#f2f4f7;color:#08090b;font-size:34px;cursor:pointer;box-shadow:0 0 0 6px rgba(255,255,255,.06)}
+#play.on{background:var(--on);box-shadow:0 0 40px rgba(46,230,184,.5)}
+.big{font-size:64px;font-weight:700;letter-spacing:-2px;font-variant-numeric:tabular-nums;cursor:ns-resize}
+.unit{font-size:22px;color:var(--dim);margin-left:6px}
+#name{font-size:30px;font-weight:700}
+#live{margin-left:auto;display:flex;align-items:center;gap:10px;font-size:22px;color:var(--dim)}
+#live i{width:14px;height:14px;border-radius:50%;background:#ff5d73}
+#live.ok i{background:var(--on);box-shadow:0 0 12px var(--on)}
+#viz{grid-column:1/3;height:170px;padding:0;overflow:hidden}
+#viz canvas{width:100%;height:100%;display:block}
+#tri{height:440px}#tri svg{width:100%;height:100%}
+#tri.none{display:none}
+.corner{font-size:26px;font-weight:700;cursor:pointer}
+#dials{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-content:start}
+#dials.wide{grid-column:1/3;grid-template-columns:repeat(auto-fill,minmax(190px,1fr))}
+.dial{display:flex;flex-direction:column;align-items:center;gap:6px;cursor:ns-resize;padding:10px 0}
+.dial svg{width:130px;height:130px}
+.dial .v{font-size:28px;font-weight:700;font-variant-numeric:tabular-nums;margin-top:-86px;height:80px}
+.dial .n{font-size:22px;color:var(--dim);letter-spacing:.06em}
+.tog{cursor:pointer}.tog .pill{width:130px;height:130px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:26px;font-weight:700;border:12px solid #20252d;color:var(--dim)}
+.tog.on .pill{border-color:#f2f4f7;color:#f2f4f7;box-shadow:0 0 18px rgba(255,255,255,.25)}
+#saves{grid-column:1/3;display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.chip{padding:16px 22px;border-radius:18px;background:#14171d;border:1px solid var(--edge);font:inherit;color:var(--text);cursor:pointer;display:flex;gap:10px;align-items:center}
+.chip.on{border-color:var(--on);box-shadow:0 0 0 1px var(--on) inset}
+.chip .dots{display:flex;gap:4px}.chip .dots b{width:12px;height:12px;border-radius:50%}
+#add{font-size:28px;width:64px;height:64px;border-radius:50%;justify-content:center;padding:0}
+#drawer{position:fixed;right:24px;bottom:24px;width:460px;display:none}#drawer.open{display:block}
+#drawer h3{margin:0 0 12px;font-size:30px}
+.row{display:flex;justify-content:space-between;align-items:center;margin:14px 0;font-size:22px;color:var(--dim)}
+.row b{color:var(--text);font-variant-numeric:tabular-nums}
+.seg{display:inline-flex;background:#0b0d10;border-radius:12px;padding:3px}
+.seg button{font:inherit;font-size:22px;border:0;background:transparent;color:var(--dim);padding:8px 18px;border-radius:10px;cursor:pointer}
+.seg button.on{background:#f2f4f7;color:#08090b}
+</style></head><body>
+<div class="wrap">
+  <div id="top" class="card">
+    <button id="play">▶</button>
+    <div><span class="big" id="bpm">160</span><span class="unit">bpm</span></div>
+    <div id="name"></div>
+    <div id="live"><i></i>S1000</div>
+  </div>
+  <div id="viz" class="card"><canvas id="cv"></canvas></div>
+  <div id="tri" class="card"><svg viewBox="0 0 600 470" id="svg"></svg></div>
+  <div id="dials" class="card"></div>
+  <div id="saves"><button class="chip" id="add">+</button></div>
+</div>
+<div id="drawer" class="card"></div>
+<script>
+const $ = (q) => document.querySelector(q), XY = [[300, 50], [70, 420], [530, 420]];
+let S, LAYERS = [], BY = {}, K = [], DIALN = [], W0 = {}, LOOP = 16, T = {bar0: 0, loop_s: 1, skew: 0, st: {}}, ok = false;
+const corners = {};
+// ---------- server: every change is posted, coalesced to one request at a time
+let pending = null, busy = false;
+async function post(path, body) { const r = await fetch(path, {method: "POST", body: JSON.stringify(body)}); return r.json(); }
+function take(i) { T.bar0 = i.bar0; T.loop_s = i.loop_s; T.skew = Date.now() / 1000 - i.now; T.st = i.st; }
+function push(patch) {
+  pending = Object.assign(pending || {}, patch);
+  if (busy) return; busy = true;
+  (async () => { while (pending) { const p = pending; pending = null; try { take(await post("/set", p)); ok = true; } catch { ok = false; } } busy = false; })();
+}
+function set(patch) { for (const [k, v] of Object.entries(patch)) S[k] = (v && typeof v === "object") ? {...S[k], ...v} : v; push(patch); draw(); document.querySelectorAll(".chip[data-n]").forEach((c) => c.classList.remove("on")); }
+setInterval(async () => { try { const i = await (await fetch("/poll")).json(); take(i); ok = true; if (S.playing !== i.state.playing) { S.playing = i.state.playing; draw(); } } catch { ok = false; } $("#live").classList.toggle("ok", ok); }, 700);
+// ---------- levels: a corner's weight against the centre, a dial's own dB
+const off = (k) => K.includes(k) ? 20 * Math.log10(Math.max(1e-4, S.w[k] / W0[k])) : S.level[k];
+const lab = (k) => off(k) < -19.5 ? "off" : `${off(k) >= 0 ? "+" : ""}${off(k).toFixed(0)}`;
+// ---------- blend triangle (the first three layers)
+const svg = $("#svg");
+function tri() {
+  if (!K.length) return;
+  const P = K.map((k) => corners[k].join(",")).join(" ");
+  const pos = K.reduce((a, k) => [a[0] + S.w[k] * corners[k][0], a[1] + S.w[k] * corners[k][1]], [0, 0]);
+  const txt = [[300, 30, "middle"], [60, 458, "start"], [540, 458, "end"]];
+  svg.innerHTML = `<defs><radialGradient id="g"><stop offset="0" stop-color="#fff" stop-opacity=".9"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+   ${K.map((k, n) => `<radialGradient id="r${n}" cx="${corners[k][0] / 6}%" cy="${corners[k][1] / 4.7}%" r="75%"><stop offset="0" stop-color="${BY[k].color}" stop-opacity=".55"/><stop offset="1" stop-color="${BY[k].color}" stop-opacity="0"/></radialGradient>`).join("")}</defs>
+   <polygon points="${P}" fill="#0b0d10" stroke="#262b34" stroke-width="2" stroke-linejoin="round"/>
+   ${K.map((k, n) => `<polygon points="${P}" fill="url(#r${n})" opacity="${0.25 + S.w[k]}"/>`).join("")}
+   ${K.map((k) => `<line x1="${pos[0]}" y1="${pos[1]}" x2="${corners[k][0]}" y2="${corners[k][1]}" stroke="${BY[k].color}" stroke-width="${2 + S.w[k] * 10}" stroke-linecap="round" opacity=".8"/>`).join("")}
+   <circle cx="${pos[0]}" cy="${pos[1]}" r="38" fill="url(#g)" opacity=".35"/><circle cx="${pos[0]}" cy="${pos[1]}" r="18" fill="#fff"/>
+   ${K.map((k, n) => `<text class="corner" x="${txt[n][0]}" y="${txt[n][1]}" fill="${BY[k].color}" text-anchor="${txt[n][2]}" data-k="${k}">${k} ${lab(k)}</text>`).join("")}`;
+  svg.querySelectorAll("text").forEach((t) => t.onpointerdown = (e) => { e.stopPropagation(); drawer(t.dataset.k); });
+}
+function setFrom(ev) {
+  const r = svg.getBoundingClientRect(), x = (ev.clientX - r.left) * 600 / r.width, y = (ev.clientY - r.top) * 470 / r.height;
+  const [a, b, c] = K.map((k) => corners[k]), d = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
+  let l1 = ((b[1] - c[1]) * (x - c[0]) + (c[0] - b[0]) * (y - c[1])) / d, l2 = ((c[1] - a[1]) * (x - c[0]) + (a[0] - c[0]) * (y - c[1])) / d, l3 = 1 - l1 - l2;
+  [l1, l2, l3] = [l1, l2, l3].map((v) => Math.max(0, v)); const s = l1 + l2 + l3;
+  set({w: {[K[0]]: l1 / s, [K[1]]: l2 / s, [K[2]]: l3 / s}});
+}
+let dragging = false;
+svg.onpointerdown = (e) => { dragging = true; svg.setPointerCapture(e.pointerId); setFrom(e); };
+svg.onpointermove = (e) => dragging && setFrom(e);
+svg.onpointerup = () => dragging = false;
+svg.ondblclick = () => set({w: {...W0}});
+// ---------- dials: one per layer outside the triangle, then tight, filter and pitch
+function arc(f, c) { const a0 = -225, R = 62, p = (a) => [75 + R * Math.cos(a * Math.PI / 180), 75 + R * Math.sin(a * Math.PI / 180)];
+  const [x0, y0] = p(a0), [x1, y1] = p(a0 + 270 * f), [xe, ye] = p(45);
+  return `<path d="M${x0} ${y0} A${R} ${R} 0 1 1 ${xe} ${ye}" stroke="#20252d" stroke-width="12" fill="none" stroke-linecap="round"/>
+          <path d="M${x0} ${y0} A${R} ${R} 0 ${270 * f > 180 ? 1 : 0} 1 ${x1} ${y1}" stroke="${c}" stroke-width="12" fill="none" stroke-linecap="round" style="filter:drop-shadow(0 0 8px ${c})"/>`; }
+function dialList() {
+  return DIALN.map((k) => ({n: k, min: -24, max: 12, get: () => S.level[k], put: (v) => ({level: {[k]: v}}), fmt: (v) => v < -19.5 ? "off" : (v >= 0 ? "+" : "") + v.toFixed(0), u: "dB", c: BY[k].color, open: k}))
+    .concat([{n: "tight", min: 10, max: 300, log: true, get: () => S.tight_ms, put: (v) => ({tight_ms: v}), fmt: (v) => v.toFixed(0), u: "ms", c: "#2ee6b8"},
+             {n: "filter", min: 20, max: 99, get: () => S.filter, put: (v) => ({filter: Math.round(v)}), fmt: (v) => v.toFixed(0), u: "", c: "#ff9f43"}]);
+}
+function dials() {
+  const box = $("#dials"); if (box.dataset.drag) return; box.innerHTML = "";
+  for (const D of dialList()) {
+    const e = document.createElement("div"); e.className = "dial";
+    const f = (v) => D.log ? Math.log(v / D.min) / Math.log(D.max / D.min) : (v - D.min) / (D.max - D.min), inv = (x) => D.log ? D.min * Math.pow(D.max / D.min, x) : D.min + x * (D.max - D.min);
+    const paint = () => e.innerHTML = `<svg viewBox="0 0 150 150">${arc(Math.min(1, Math.max(0.001, f(D.get()))), D.c)}</svg><div class="v">${D.fmt(D.get())}<span class="unit" style="font-size:18px">${D.u}</span></div><div class="n">${D.n}</div>`;
+    paint(); let y0, x0, moved;
+    e.onpointerdown = (ev) => { y0 = ev.clientY; x0 = f(D.get()); moved = false; box.dataset.drag = 1; e.setPointerCapture(ev.pointerId); };
+    e.onpointermove = (ev) => { if (y0 === undefined) return; if (Math.abs(ev.clientY - y0) > 3) moved = true; const v = inv(Math.min(1, Math.max(0, x0 + (y0 - ev.clientY) / 220))); set(D.put(Math.round(v * 10) / 10)); paint(); };
+    e.onpointerup = () => { y0 = undefined; delete box.dataset.drag; if (!moved && D.open) drawer(D.open); };
+    box.appendChild(e);
+  }
+  const t = document.createElement("div"); t.className = "dial tog" + (S.pitch ? " on" : ""); t.innerHTML = `<div class="pill">♪</div><div class="n" style="margin-top:6px">pitch</div>`;
+  t.onclick = () => set({pitch: !S.pitch}); box.appendChild(t);
+}
+// ---------- transport
+(() => { let y0, v0; const e = $("#bpm");
+  e.onpointerdown = (ev) => { y0 = ev.clientY; v0 = S.bpm; e.setPointerCapture(ev.pointerId); };
+  e.onpointermove = (ev) => { if (y0 === undefined) return; const v = Math.round(Math.min(200, Math.max(80, v0 + (y0 - ev.clientY) / 3))); if (v !== S.bpm) set({bpm: v}); };
+  e.onpointerup = () => y0 = undefined; })();
+$("#play").onclick = () => set({playing: !S.playing});
+document.addEventListener("keydown", (e) => { if (e.code === "Space") { e.preventDefault(); $("#play").click(); } if (e.key === "Escape") $("#drawer").classList.remove("open"); });
+addEventListener("pagehide", () => navigator.sendBeacon("/set", JSON.stringify({playing: false})));
+// ---------- waveform: the layers stacked at their level, tight layers shown with their envelope
+const cv = $("#cv");
+function frame() {
+  requestAnimationFrame(frame);
+  const dpr = devicePixelRatio, W = cv.width = cv.clientWidth * dpr, H = cv.height = cv.clientHeight * dpr, g = cv.getContext("2d");
+  if (!S || !LAYERS.length) return;
+  const COLS = LAYERS[0].peaks.length, base = new Float32Array(COLS), beat_s = 60 / S.bpm;
+  for (const l of LAYERS) {
+    const d = l.level_db + off(l.name); if (off(l.name) < -19.5) continue;
+    const a = Math.pow(10, d / 20) * 1.3, ms = S.tight[l.name] ? S.tight_ms : 0; let ni = 0;
+    g.fillStyle = l.color; g.globalAlpha = 0.9; g.beginPath();
+    for (let i = 0; i < COLS; i++) {
+      const t = i / COLS * LOOP; while (ni + 1 < l.notes.length && l.notes[ni + 1] <= t) ni++;
+      const env = ms && l.notes.length ? Math.pow(10, -(Math.max(0, t - l.notes[ni]) * beat_s * 1000) / ms) : 1;
+      const h = Math.min(H / 2, l.peaks[i] * a * env * H * 0.5), X = i * W / COLS;
+      g.rect(X, H / 2 - base[i] - h, W / COLS + 0.5, h); g.rect(X, H / 2 + base[i], W / COLS + 0.5, h); base[i] += h;
+    }
+    g.fill();
+  }
+  g.globalAlpha = 1;
+  if (S.playing && T.bar0) { const p = (((Date.now() / 1000 - T.skew - T.bar0) / T.loop_s) % 1 + 1) % 1; g.fillStyle = "#fff"; g.fillRect(p * W, 0, 3 * dpr, H); }
+}
+// ---------- one layer's detail, a tap away
+function drawer(k) {
+  const d = $("#drawer"), st = T.st[k] || 0;
+  d.innerHTML = `<h3 style="color:${BY[k].color}">${k}</h3>
+    <div class="row">envelope <span class="seg"><button class="${S.tight[k] ? "on" : ""}">tight</button><button class="${S.tight[k] ? "" : "on"}">full</button></span></div>
+    <div class="row">level <b>${lab(k)}${off(k) < -19.5 ? "" : " dB"}</b></div><div class="row">tuned <b>${st >= 0 ? "+" : ""}${st.toFixed(2)} st</b></div>`;
+  d.querySelectorAll(".seg button").forEach((b, i) => b.onclick = () => { set({tight: {[k]: i === 0}}); drawer(k); });
+  d.classList.add("open");
+}
+document.addEventListener("pointerdown", (e) => { if (!e.target.closest("#drawer") && !e.target.closest("text") && !e.target.closest(".dial")) $("#drawer").classList.remove("open"); });
+// ---------- saved blends: each chip is a file under blends/ beside the session
+function chip(ir) {
+  const old = document.querySelector(`.chip[data-n="${ir.name}"]`); if (old) old.remove();
+  const c = document.createElement("button"); c.className = "chip"; c.dataset.n = ir.name;
+  const lv = (k) => K.includes(k) ? 0.25 + (ir.state.w[k] || 0) : Math.max(0.15, Math.min(1, 0.6 + (ir.state.level[k] || 0) / 30));
+  c.innerHTML = `<span class="dots">${LAYERS.map((l) => `<b style="background:${l.color};opacity:${lv(l.name)}"></b>`).join("")}</span>${ir.name}`;
+  c.onclick = () => { set(JSON.parse(JSON.stringify(ir.state))); c.classList.add("on"); };
+  $("#saves").insertBefore(c, $("#add")); return c;
+}
+$("#add").onclick = async () => { let n = 1; while (document.querySelector(`.chip[data-n="b${n}"]`)) n++; chip(await post("/save", {name: `b${n}`})).classList.add("on"); };
+function draw() { $("#bpm").textContent = S.bpm; $("#play").textContent = S.playing ? "■" : "▶"; $("#play").classList.toggle("on", S.playing); tri(); dials(); }
+(async () => {
+  const i = await (await fetch("/init")).json(); S = i.state; LAYERS = i.layers; LAYERS.forEach((l) => BY[l.name] = l); K = i.corners; DIALN = i.dials; W0 = i.w0; LOOP = i.loop_beats;
+  K.forEach((k, n) => corners[k] = XY[n]); $("#name").textContent = i.name; document.title = "blend: " + i.name;
+  if (!K.length) { $("#tri").classList.add("none"); $("#dials").classList.add("wide"); }
+  take(i); ok = true; $("#live").classList.add("ok"); i.saves.forEach(chip); draw(); requestAnimationFrame(frame);
+})();
+</script></body></html>

@@ -1,0 +1,116 @@
+{
+  "rcy": 1,
+  "source": "../../presets/untouchables.wav",
+  "sample_rate": 44100,
+  "channels": 2,
+  "bpm": 95.85133262694596,
+  "measures": 1,
+  "region": {
+    "start": 0,
+    "end": 110421
+  },
+  "boundaries": [
+    0,
+    13802,
+    27605,
+    37316,
+    41339,
+    50546,
+    55146,
+    68937,
+    82709,
+    92342,
+    96554,
+    110421
+  ],
+  "slices": [
+    {
+      "index": 1,
+      "start": 0,
+      "end": 13802,
+      "key": 60,
+      "file": "001.wav",
+      "role": ""
+    },
+    {
+      "index": 2,
+      "start": 13802,
+      "end": 27605,
+      "key": 61,
+      "file": "002.wav",
+      "role": ""
+    },
+    {
+      "index": 3,
+      "start": 27605,
+      "end": 37316,
+      "key": 62,
+      "file": "003.wav",
+      "role": ""
+    },
+    {
+      "index": 4,
+      "start": 37316,
+      "end": 41339,
+      "key": 63,
+      "file": "004.wav",
+      "role": ""
+    },
+    {
+      "index": 5,
+      "start": 41339,
+      "end": 50546,
+      "key": 64,
+      "file": "005.wav",
+      "role": ""
+    },
+    {
+      "index": 6,
+      "start": 50546,
+      "end": 55146,
+      "key": 65,
+      "file": "006.wav",
+      "role": ""
+    },
+    {
+      "index": 7,
+      "start": 55146,
+      "end": 68937,
+      "key": 66,
+      "file": "007.wav",
+      "role": ""
+    },
+    {
+      "index": 8,
+      "start": 68937,
+      "end": 82709,
+      "key": 67,
+      "file": "008.wav",
+      "role": ""
+    },
+    {
+      "index": 9,
+      "start": 82709,
+      "end": 92342,
+      "key": 68,
+      "file": "009.wav",
+      "role": ""
+    },
+    {
+      "index": 10,
+      "start": 92342,
+      "end": 96554,
+      "key": 69,
+      "file": "010.wav",
+      "role": ""
+    },
+    {
+      "index": 11,
+      "start": 96554,
+      "end": 110421,
+      "key": 70,
+      "file": "011.wav",
+      "role": ""
+    }
+  ]
+}

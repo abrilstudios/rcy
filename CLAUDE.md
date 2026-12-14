@@ -40,7 +40,7 @@ done
 - `workflows/from-chrome TASK_DIR [KIT_DIR]` - opens the window on the newest kit downloaded from rcy in Chrome (`chrome/`: records a tab, slices it between L and R, downloads to `~/Downloads/rcy/<folder>/`; load unpacked, see `chrome/README.md`)
 - `just export ...` - Cut a kit (`node export/rcy-export`); `SPEC.md` states every option
 - `just window ...` - Open the slicing window (`window/rcy-window` under Electron); `WINDOW.md` states its behaviour
-- `just player KIT_DIR [LOOPS|forever] [BPM]` - Play a kit's MIDI file against its slices (`player/rcy-player`, streams to sox's `play`), to check a kit by ear; `forever` repeats until Ctrl-C and picks up a rewritten MIDI or SFZ file at the next repeat; BPM resamples the slices, `--out FILE.wav` writes instead of playing
+- `just player KIT_DIR [LOOPS|forever] [BPM]` - Play a kit's MIDI file against its slices (`player/rcy-player`, plays through macOS's `afplay`), to check a kit by ear; `forever` repeats until Ctrl-C and picks up a rewritten MIDI or SFZ file at the next repeat; BPM moves the notes and plays each slice as it is (`--pitch` also resamples them), `--out FILE.wav` writes instead of playing
 - `just build` - Rebuild the SDK and both programs after editing a source
 - `just test` - SDK tests and the window scenarios
 - `just setup-window` - Install Electron and Playwright
