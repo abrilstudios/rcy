@@ -17,6 +17,11 @@ window *ARGS:
 player *ARGS:
     node player/rcy-player {{ARGS}}
 
+# Mix a layered break live in Atlantis from a browser page: just blend SESSION.json [--check]  (tools/blend/README.md)
+[positional-arguments]
+blend *ARGS:
+    uv run -q tools/blend/blend.py "$@"
+
 # Install Electron and Playwright for the window and its scenarios
 setup-window:
     npm ci --prefix tools/window-runtime
