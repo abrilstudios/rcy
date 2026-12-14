@@ -114,7 +114,7 @@
 
   function parseArguments(args) {
     const opts = { manifest: null, out: null, record: null, split: null, resolution: null, sensitivity: null,
-                   bpm: null, view: null, select: null, task: null, "expect-slices": null };
+                   bpm: null, view: null, select: null, task: null, title: null, "expect-slices": null };
     const VALUE_OPTIONS = Object.keys(opts).map((k) => "--" + k);
     for (let i = 0; i < args.length; i++) {
       const a = args[i];
@@ -3072,7 +3072,7 @@
     decayMode: launch.decayMode,
     measures: launch.measures,
     tempoGrammar: TEMPO_GRAMMAR,
-    title: path.basename(launch.manifestPath),
+    title: launchOptions.title !== null ? launchOptions.title : path.basename(launch.manifestPath),
     options: launchOptions,
   }));
 
@@ -3122,7 +3122,7 @@
       minWidth: 640,
       minHeight: 360,
       backgroundColor: "#0f1216",
-      title: `rcy-window — ${path.basename(launch.manifestPath)}`,
+      title: launchOptions.title !== null ? launchOptions.title : `rcy-window — ${path.basename(launch.manifestPath)}`,
       autoHideMenuBar: true,
       webPreferences: {
         nodeIntegration: true,

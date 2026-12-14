@@ -9,8 +9,9 @@ export *ARGS:
     RCY_PRESETS="{{justfile_directory()}}/presets" node export/rcy-export {{ARGS}}
 
 # Open the slicing window: just window --manifest KIT.rcy.json --record RUN.json --out OUT.rcy.json
+[positional-arguments]
 window *ARGS:
-    tools/window-runtime/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron window/rcy-window {{ARGS}}
+    tools/window-runtime/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron window/rcy-window "$@"
 
 # Play a kit's MIDI file against its slices, to check it by ear: just player KIT_DIR [LOOPS] [BPM] [--out FILE.wav]
 player *ARGS:
